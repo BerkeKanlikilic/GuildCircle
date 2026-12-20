@@ -1,0 +1,11 @@
+# CurseForge paketleyicisi: yalnız GuildCircle/ klasörü addon olarak paketlenir.
+package-as: GuildCircle
+
+move-folders:
+  GuildCircle/GuildCircle: GuildCircle
+
+ignore:
+  - tests
+  - media
+  - README.md
+  - .gitignore

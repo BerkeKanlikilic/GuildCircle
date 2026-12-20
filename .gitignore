@@ -1,0 +1,4 @@
+# Yerel paketleme çıktıları (zip, CurseForge notları, ikon önizlemeleri)
+tests/dist/
+__pycache__/
+*.pyc

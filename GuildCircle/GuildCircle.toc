@@ -1,0 +1,24 @@
+## Interface: 16001
+## Title: GuildCircle
+## Notes: A shared chat for several guilds. Create a circle, share the key, chat together. Doesn't touch guild chat.
+## Notes-trTR: Birden çok guild için ortak sohbet. Ortak sohbeti oluştur, anahtarı paylaş, birlikte yazış. Guild sohbetine dokunmaz.
+## Author: Berke
+## Version: 0.5.0
+## IconTexture: Interface\AddOns\GuildCircle\Media\icon
+## Category-enUS: Chat & Communication
+## SavedVariables: GuildCircleDB
+
+Locale.lua
+Core.lua
+Transport.lua
+TransportChannel.lua
+TransportLoopback.lua
+Link.lua
+Roster.lua
+Display.lua
+DisplayTab.lua
+DisplayPopOut.lua
+Main.lua
+Minimap.lua
+Mini.lua
+Options.lua
