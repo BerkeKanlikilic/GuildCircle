@@ -15,21 +15,18 @@ bit = nil
 Enum = { SendAddonMessageResult = { Success = 0, InvalidPrefix = 1, InvalidMessage = 2, AddonMessageThrottle = 3,
 	InvalidChatType = 4, NotInGroup = 5, TargetRequired = 6, InvalidChannel = 7, ChannelThrottle = 8,
 	GeneralError = 9, NotInGuild = 10, AddOnMessageLockdown = 11, TargetOffline = 12 } }
-SOUNDKIT = { TELL_MESSAGE = 3081 }
-SOUNDS = 0
-PlaySound = function() SOUNDS = SOUNDS + 1 end
 
 UnitName = function() return CFG.name, CFG.surname end
 UnitClass = function() return "Warrior", "WARRIOR", CFG.classID or 1 end
 GetNormalizedRealmName = function() return CFG.realm end
 IsInGuild = function() return CFG.guild ~= nil end
-GetGuildInfo = function() return CFG.guild end
+GetGuildInfo = function() return CFG.guild, "Rank", CFG.rank or 5 end
 GetNumGuildMembers = function() return CFG.rosterLoaded and #CFG.roster or 0 end
 GetGuildRosterInfo = function(i)
 	local r = CFG.roster[i]
-	return r[1], "Rank", 1, 60, "Warrior", "Zone", "", "", r[2]
+	return r[1], "Rank", r[3] or 5, 60, "Warrior", "Zone", "", "", r[2]
 end
-C_GuildInfo = { GuildRoster = function() PY.after(0.3, "roster") end }
+C_GuildInfo = { GuildRoster = function() PY.after(0.3, "roster") end, IsGuildOfficer = function() return CFG.officer == true end }
 ERR_FRIEND_OFFLINE_S = "%s has gone offline."
 
 -- Zamanlayıcılar
@@ -104,6 +101,8 @@ Base.GetFontString = function(self)
 	if not fs then fs = newObj(); self.fs = fs end
 	return fs
 end
+Base.SetSpacing = function(self, n) self.spacing = n end
+Base.GetSpacing = function(self) return rawget(self, "spacing") or 0 end
 Base.RemoveChannel = function(self, n) self.removed = (rawget(self, "removed") or 0) + 1 end
 
 function CreateFrame(kind, name, parent, template)
@@ -196,10 +195,18 @@ DEFAULT_CHAT_FRAME = ChatFrame1
 for i = 1, 10 do if _G["ChatFrame" .. i] then _G["ChatFrame" .. i].isDocked = true end end
 GENERAL_CHAT_DOCK = {}
 DOCK_SELECTED = ChatFrame1
-FCF_SelectDockFrame = function(f) DOCK_SELECTED = f end
+-- Dock'ta yalnız seçili pencere görünür; görünür olunca parlaması durur (FloatingChatFrame.xml OnShow).
+FLASHING = {}
+FCF_StartAlertFlash = function(f) FLASHING[f] = true end
+FCF_SelectDockFrame = function(f)
+	DOCK_SELECTED = f
+	for i = 1, NUM_CHAT_WINDOWS do _G["ChatFrame" .. i].shown = _G["ChatFrame" .. i] == f end
+	FLASHING[f] = nil
+end
+FCF_SelectDockFrame(ChatFrame1)
 FCFDock_GetSelectedWindow = function() return DOCK_SELECTED end
 -- sekmeye fareyle tıklama: ikisini de günceller
-function ClickTab(f) SELECTED_CHAT_FRAME = f; DOCK_SELECTED = f end
+function ClickTab(f) SELECTED_CHAT_FRAME = f; FCF_SelectDockFrame(f) end
 ChatFrame1.fontPath, ChatFrame1.fontSize = "Interface\\AddOns\\Ellesmere\\Expressway.ttf", 14
 GetChatWindowInfo = function(i)
 	local n = CHATNAMES[i]
@@ -210,6 +217,10 @@ FCF_OpenNewWindow = function(name)
 	OPENED_WINDOWS = (OPENED_WINDOWS or 0) + 1
 	return ChatFrame3, 3
 end
+
+ELLESMERE = false
+C_AddOns = { IsAddOnLoaded = function(n) return ELLESMERE and n == "EllesmereUIChat" end }
+for i = 1, NUM_CHAT_WINDOWS do _G["ChatFrame" .. i .. "Tab"] = newObj() end
 
 FILTERS = {}
 ChatFrameUtil = {

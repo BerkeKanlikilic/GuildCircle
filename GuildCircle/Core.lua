@@ -6,6 +6,7 @@
 --   v1|C|<pid>|<i>|<n>|<gövde parçası>  uzun gövde n parçaya bölünür, alıcıda birleşir
 -- Gövde türleri: M (sohbet), H (merhaba), Q (üye listesi isteği), R (üye listesi). Bkz. Roster.lua.
 --   M|<id>|<guild etiketi>|<sınıf no>|<metin>
+--   Gönderen guild lideriyse id "+L", officer ise "+O" ile biter (eski sürümler id'yi olduğu gibi kullanır).
 local ADDON, ns = ...
 local L = ns.L
 
@@ -84,8 +85,7 @@ local DEFAULTS = {
 	tabID = nil,              -- sekme modunda yazılan sohbet penceresi
 	tabCreated = false,       -- kendi "Birleşik" sekmemizi bir kez açtık mı
 	color = { r = 0.55, g = 0.85, b = 1.0 },
-	sound = false,
-	fullNames = false,
+	fullNames = true,         -- ad + soyad
 	popout = { w = 440, h = 220, shown = true, locked = false },
 	minimap = { angle = 200, hide = false },
 	mini = { shown = true },   -- küçük durum kutusu; point kaydedilir
@@ -241,7 +241,7 @@ end
 
 local hist, histStart, histCount = {}, 1, 0
 
-local function historyPush(t, key, full, sender, tag, classID, text, isSelf)
+local function historyPush(t, key, full, sender, tag, classID, text, isSelf, role)
 	local size = ns.HISTORY_SIZE
 	local idx
 	if histCount < size then
@@ -254,7 +254,13 @@ local function historyPush(t, key, full, sender, tag, classID, text, isSelf)
 	local e = hist[idx]
 	if not e then e = {}; hist[idx] = e end
 	e.time, e.key, e.full, e.sender, e.tag, e.class, e.text, e.self = t, key, full, sender, tag, classID, text, isSelf
+	e.role = role
 	return e
+end
+
+local function historyClear()
+	wipe(hist)
+	histStart, histCount = 1, 0
 end
 
 function ns.HistoryCount() return histCount end
@@ -439,13 +445,16 @@ end
 -- Sohbet mesajları (M)
 ---------------------------------------------------------------------------
 
--- Üye listesi henüz gelmemiş guildlerden gelen mesajlar kısa süre bekletilir, liste gelince işlenir.
+-- Göndereni elimizdeki listede bulunmayan mesajlar kısa süre bekletilir (guilde yeni girmiş olabilir);
+-- o guildin yeni listesi gelince bir kez daha denenir.
 local pending = {}
 local MAX_PENDING = 50
+local PENDING_TTL = 120
+local replaying = false
 
 local function queuePending(tag, body, sender)
 	if #pending >= MAX_PENDING then tremove(pending, 1) end
-	pending[#pending + 1] = { tag = tag, body = body, sender = sender }
+	pending[#pending + 1] = { tag = tag, body = body, sender = sender, stamp = GetTime() }
 end
 
 function ns.ReplayPending(tag)
@@ -456,27 +465,21 @@ function ns.ReplayPending(tag)
 		if p.tag == tag then ready[#ready + 1] = p else keep[#keep + 1] = p end
 	end
 	pending = keep
+	local now = GetTime()
+	replaying = true
 	for _, p in ipairs(ready) do
 		local key, full = ns.NormalizeName(p.sender)
-		if key then dispatch(ns.PREFIX_CHAT, p.body, p.sender, key, full) end
+		if key and now - p.stamp <= PENDING_TTL then dispatch(ns.PREFIX_CHAT, p.body, p.sender, key, full) end
 	end
+	replaying = false
 end
 
-local lastSound = 0
-
 -- sender: sunucunun verdiği ham ad ("Aren Vale"); oyuncu linki ve fısıltı bununla çalışır (Blizzard gibi).
-local function receiveChat(key, full, sender, tag, classID, text)
+local function receiveChat(key, full, sender, tag, classID, text, role)
 	text = ns.TruncateUTF8(sanitize(text), 1000)
 	if text == "" then return end
-	local e = historyPush(time(), key, full, sender, tag, classID, text, key == ns.myKey)
+	local e = historyPush(time(), key, full, sender, tag, classID, text, key == ns.myKey, role)
 	ns.Signal("CHAT", e)
-	if ns.db.sound and not e.self then
-		local now = GetTime()
-		if now - lastSound > 3 then
-			lastSound = now
-			PlaySound(SOUNDKIT and SOUNDKIT.TELL_MESSAGE or 3081)
-		end
-	end
 end
 
 ns.handlers.M = function(body, sender, key, full)
@@ -485,14 +488,21 @@ ns.handlers.M = function(body, sender, key, full)
 	local link = ns.link
 	if not link or not link.byTag[tag] then return end
 	local member = ns.Roster.IsMember(tag, key)
-	if member == nil then
-		queuePending(tag, body, sender)
+	-- Başka guildin listesi hiç gelmediyse mesaj bekletilmez, hemen gösterilir: büyük bir guildin listesi
+	-- yarım dakikadan uzun sürebiliyor. Liste gelene kadar gönderen zaten doğrulanamaz.
+	if not member and (member == false or tag == ns.myTag) then
+		if not replaying then queuePending(tag, body, sender) end
 		return
 	end
-	if not member then return end          -- listede olmayan gönderen: sessizce düşür
 	if ns.IsIgnored(key) then return end
 	if ns.SeenBefore(key .. ":" .. id) then return end
-	receiveChat(key, full, sender, tag, tonumber(cls), text)
+	local role = strmatch(id, "%+([LO])$")
+	if role == "L" and tag == ns.myTag then
+		-- Kendi guildimizin liderini oyundan biliyoruz: başkası lider görünemez.
+		local leader = ns.Roster.OwnLeader()
+		if leader and leader ~= key then role = nil end
+	end
+	receiveChat(key, full, sender, tag, tonumber(cls), text, role)
 end
 
 ---------------------------------------------------------------------------
@@ -500,6 +510,17 @@ end
 ---------------------------------------------------------------------------
 
 local lastSend = -10
+
+-- Kendi rütbemiz: "+L" lider, "+O" officer (oyunun officer saydığı rütbeler), yoksa "".
+local function roleSuffix()
+	local _, _, rank = GetGuildInfo("player")
+	if type(rank) == "number" and not isSecret(rank) and rank == 0 then return "+L" end
+	if C_GuildInfo and C_GuildInfo.IsGuildOfficer then
+		local officer = C_GuildInfo.IsGuildOfficer()
+		if not isSecret(officer) and officer == true then return "+O" end
+	end
+	return ""
+end
 
 -- Döndürür: true gönderildi (kuyruğa alındı) | false, sebep ("rate" vb.)
 function ns.SendChat(text)
@@ -514,7 +535,7 @@ function ns.SendChat(text)
 	text = ns.TruncateUTF8(text, ns.MAX_TEXT)
 	if not ns.transport:IsReady() then Print(L.NOT_READY) end
 	-- Kendi mesajımızı burada göstermiyoruz: kanaldan geri geldiğinde görünür (tek doğruluk kaynağı).
-	ns.SendBody(ns.PREFIX_CHAT, format("M|%s|%s|%d|%s", ns.NextID(), ns.myTag, ns.myClassID or 0, text))
+	ns.SendBody(ns.PREFIX_CHAT, format("M|%s%s|%s|%d|%s", ns.NextID(), roleSuffix(), ns.myTag, ns.myClassID or 0, text))
 	return true
 end
 
@@ -563,6 +584,8 @@ local function stopTransport()
 	end
 end
 
+local shownLinkID            -- geçmişteki mesajların ait olduğu sohbet
+
 function ns.ActivateLink()
 	stopTransport()
 	local link
@@ -572,6 +595,14 @@ function ns.ActivateLink()
 		link = ns.Link.Decode(ns.db.linkString)
 	end
 	ns.link = link
+	-- Sohbetten ayrılınca ya da başka sohbete geçince eski mesajlar ekranda kalmasın.
+	local linkID = link and (ns.testMode and "test" or ns.db.linkString) or nil
+	if linkID ~= shownLinkID then
+		shownLinkID = linkID
+		historyClear()
+		wipe(pending)
+		ns.Signal("HISTORY_CLEARED")
+	end
 	ns.UpdateMyTag()
 	if link then
 		ourChannels[strlower(link.channel)] = true
@@ -645,6 +676,11 @@ end
 ns.On("ADDON_LOADED", function(name)
 	if name ~= ADDON then return end
 	GuildCircleDB = GuildCircleDB or {}
+	if (GuildCircleDB.schema or 1) < 2 then
+		-- 0.5.1 ve öncesi "fullNames = false" varsayılanını kaydediyordu; ses ayarı kaldırıldı.
+		GuildCircleDB.fullNames, GuildCircleDB.sound = nil, nil
+		GuildCircleDB.schema = 2
+	end
 	fillDefaults(GuildCircleDB, DEFAULTS)
 	ns.db = GuildCircleDB
 	ns.ApplyLanguage(ns.db.language)

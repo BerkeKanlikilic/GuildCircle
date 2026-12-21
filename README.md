@@ -77,7 +77,7 @@ Code comments are in Turkish.
 
 ## Releases
 
-Pushing a version tag (for example `v0.5.1`) lets the CurseForge packager build and upload a new file. Remember to update `## Version` in `GuildCircle.toc` first.
+Pushing a version tag (for example `GuildCircle-v0.5.2`) lets the CurseForge packager build and upload a new file. Remember to update `## Version` in `GuildCircle.toc` first.
 
 ## License
 

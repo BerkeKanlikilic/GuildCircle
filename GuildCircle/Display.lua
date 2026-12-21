@@ -43,11 +43,24 @@ function D.Format(e)
 	else
 		name = format("|Hplayer:%s|h[%s]|h", target, shown)
 	end
+	if e.role == "L" then
+		name = name .. " |cffffd100[" .. L.ROLE_LEADER .. "]|r"
+	elseif e.role == "O" then
+		name = name .. " |cffc0c0c0[" .. L.ROLE_OFFICER .. "]|r"
+	end
 	local ts = timestampFormat()
 	if ts then
 		return format("%s[%s] %s: %s", betterDate(ts, e.time), e.tag, name, e.text)
 	end
 	return format("[%s] %s: %s", e.tag, name, e.text)
+end
+
+-- Satır arası boşluk: bazı sohbet fontlarında satırlar birbirine değiyor. Yalnız değiştiyse uygulanır.
+function D.ApplySpacing(smf)
+	if not smf.SetSpacing then return end
+	local _, size = smf:GetFont()
+	local want = floor((size or 14) * 0.3 + 0.5)
+	if smf:GetSpacing() ~= want then smf:SetSpacing(want) end
 end
 
 -- Satır rengi: anahtarda guildin rengi varsa o, yoksa ayarlardaki varsayılan renk.

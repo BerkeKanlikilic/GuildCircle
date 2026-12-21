@@ -28,6 +28,7 @@ local DIFF_MAX = 20             -- bundan çok değişiklik olursa tam liste gö
 
 -- Kendi guildimiz
 local ownSet, ownOnline, ownSorted = {}, {}, {}
+local ownLeader                 -- rütbe sırası 0 olan üye
 local prevSet = {}              -- yeniden kurarken bir önceki liste (değişikliği bulmak için)
 local ownCount, ownHash, ownLoaded = 0, nil, false
 
@@ -59,6 +60,7 @@ function Roster.IsMember(tag, key)
 	return r.set[key] == true
 end
 
+function Roster.OwnLeader() return ownLoaded and ownLeader or nil end
 function Roster.OwnCount() return ownCount end
 
 -- Testler için: bir guildin listesini unut (eski listeyi tutmayan alıcı).
@@ -174,11 +176,13 @@ local function rebuildOwn()
 	ownSet, prevSet = prevSet, ownSet
 	wipe(ownSet); wipe(ownOnline)
 	local n = 0
+	ownLeader = nil
 	for i = 1, total do
-		local name, _, _, _, _, _, _, _, online = GetGuildRosterInfo(i)
+		local name, _, rank, _, _, _, _, _, online = GetGuildRosterInfo(i)
 		local key = name and ns.NormalizeName(name)
 		if key and not ownSet[key] then
 			ownSet[key] = true
+			if rank == 0 then ownLeader = key end
 			ownOnline[key] = online and true or false
 			n = n + 1
 			ownSorted[n] = key

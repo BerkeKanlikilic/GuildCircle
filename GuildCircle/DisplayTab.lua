@@ -12,6 +12,9 @@ local function usable(id)
 	return name ~= nil and name ~= "" and (shown or docked) and _G["ChatFrame" .. id] ~= nil
 end
 
+-- Satır arası boşluk verdiğimiz pencereler; sekme kapanınca geri alınır (Blizzard pencereyi yeniden kullanır).
+local spaced = setmetatable({}, { __mode = "k" })
+
 local function addLine(frame, e)
 	frame:AddMessage(ns.Display.Format(e), ns.Display.Color(e))
 end
@@ -75,14 +78,103 @@ function Tab.Select(id)
 	ns.Signal("SETTINGS_CHANGED")
 end
 
+---------------------------------------------------------------------------
+-- Sekme parlaması. Normalde Blizzard'ınki kullanılır (sekme açılınca kendisi durdurur). Bazı sohbet
+-- addonları (ör. EllesmereUI Chat) Blizzard sekmelerini saydam yapıp kendi sekmelerini çizer ve yalnız
+-- fısıltıyı parlatır: o zaman sekmenin yerinde kendi parlamamızı çizeriz. Sohbet penceresine OnShow
+-- kancası takılmaz (Blizzard'ın sekme koduna taint bulaştırır); seçim, parlarken OnUpdate ile izlenir.
+---------------------------------------------------------------------------
+
+local function isOpen(f)
+	if f.isDocked and FCFDock_GetSelectedWindow and GENERAL_CHAT_DOCK then
+		return FCFDock_GetSelectedWindow(GENERAL_CHAT_DOCK) == f
+	end
+	return f:IsShown()
+end
+
+local function blizzardTabsHidden()
+	local dock = GeneralDockManager
+	local alpha = dock and dock:GetAlpha()
+	return alpha ~= nil and (ns.IsSecret(alpha) or alpha == 0)
+end
+
+local glow
+
+local function stopGlow()
+	if not glow then return end
+	glow.target = false
+	glow:SetScript("OnUpdate", nil)
+	glow:Hide()
+end
+
+local function onGlowUpdate(self)
+	local f = self.target
+	if not f or ns.db.mode ~= "tab" or not ns.link or f ~= Tab.GetFrame() or isOpen(f) then return stopGlow() end
+	self:SetAlpha(0.6 + 0.4 * math.sin(GetTime() * 5))
+end
+
+local function startGlow(f)
+	local tab = _G["ChatFrame" .. f:GetID() .. "Tab"]
+	if not tab then return end
+	if not glow then
+		glow = CreateFrame("Frame", nil, UIParent)
+		glow:SetFrameStrata("MEDIUM")
+		glow:SetFrameLevel(120)
+		glow:EnableMouse(false)
+		glow:SetHeight(24)
+		local fill = glow:CreateTexture(nil, "OVERLAY")
+		fill:SetAllPoints()
+		fill:SetColorTexture(1, 0.82, 0, 0.22)
+		local line = glow:CreateTexture(nil, "OVERLAY")
+		line:SetPoint("BOTTOMLEFT")
+		line:SetPoint("BOTTOMRIGHT")
+		line:SetHeight(2)
+		line:SetColorTexture(1, 0.82, 0, 1)
+	end
+	if glow.target == f then return end
+	glow.target = f
+	glow:ClearAllPoints()
+	glow:SetPoint("BOTTOMLEFT", tab, "BOTTOMLEFT", 0, 0)
+	glow:SetPoint("BOTTOMRIGHT", tab, "BOTTOMRIGHT", 0, 0)
+	glow:SetScript("OnUpdate", onGlowUpdate)
+	glow:Show()
+end
+
+-- Test için
+function Tab._Glowing() return glow ~= nil and glow:IsShown() end
+
+local function alertTab(f)
+	if isOpen(f) then return end
+	if blizzardTabsHidden() then
+		startGlow(f)
+	elseif FCF_StartAlertFlash then
+		FCF_StartAlertFlash(f)
+	end
+end
+
+local function space(f)
+	-- EllesmereUI Chat görünen satırları kendi çizer ve aralığı kendi ayarından alır (Line Spacing); gizli
+	-- asıl pencerenin aralığını değiştirmek link tıklama yerlerini kaydırırdı.
+	if C_AddOns and C_AddOns.IsAddOnLoaded and C_AddOns.IsAddOnLoaded("EllesmereUIChat") then return end
+	ns.Display.ApplySpacing(f)
+	spaced[f] = true
+end
+
 function Tab.Add(e)
 	local f = Tab.Ensure()
-	if f then addLine(f, e) else fallBackToPopOut() end
+	if not f then return fallBackToPopOut() end
+	if Tab.IsOwn(f) then space(f) end
+	addLine(f, e)
+	if not e.self then alertTab(f) end
 end
 
 -- Kullanıcı sekmeyi kapattığında beklemeden pencereye geç.
 hooksecurefunc("FCF_Close", function(frame, fallback)
 	local f = fallback or frame
+	if f and spaced[f] then
+		spaced[f] = nil
+		f:SetSpacing(0)
+	end
 	if not f or f == DEFAULT_CHAT_FRAME or ns.db.mode ~= "tab" then return end
 	if f == _G["ChatFrame" .. (ns.db.tabID or 0)] then fallBackToPopOut() end
 end)
@@ -92,9 +184,15 @@ function Tab.Refresh() end
 -- Yalnız kendi "Birleşik" sekmemizi temizleyip geçmişten doldurur; kullanıcının kendi sekmesine dokunmaz.
 function Tab.Replay(frame)
 	if not Tab.IsOwn(frame) then return end
+	space(frame)
 	frame:Clear()
 	ns.HistoryIterate(addLine, frame)
 end
+
+ns.Listen("HISTORY_CLEARED", function()
+	local f = ns.db.mode == "tab" and Tab.GetFrame()
+	if f then Tab.Replay(f) end
+end)
 
 -- Sekmede "Pencereye taşı" düğmesi: seçili sohbet penceresinin sağ üst köşesinde, yalnız sekme modunda.
 local switchBtn

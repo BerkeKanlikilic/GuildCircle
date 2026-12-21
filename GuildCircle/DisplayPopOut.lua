@@ -181,6 +181,7 @@ end
 
 local function applyFonts()
 	ns.ApplyChatFont(frame.smf)
+	ns.Display.ApplySpacing(frame.smf)
 	ns.ApplyChatFont(frame.edit)
 	ns.ApplyChatFont(frame.title, 12)
 end
@@ -209,6 +210,7 @@ function P.Toggle()
 end
 
 ns.Listen("SETTINGS_CHANGED", P.Refresh)
+ns.Listen("HISTORY_CLEARED", P.Refresh)
 
 -- Oyuna girişte: ayrı pencere modunda, açık bırakıldıysa ve bağlantı varsa göster.
 ns.Listen("LINK_CHANGED", function(link)

@@ -231,12 +231,12 @@ def test_chat_between_guilds(net):
     net.run(1)
     bl = berk.popout_lines()
     al = ali.popout_lines()
-    assert any("Merhaba ğüşıöç İĞŞ" in l and "[AL]" in l and "|Hplayer:Ali Kaya|h[Ali]|h" in l for l in bl), bl
+    assert any("Merhaba ğüşıöç İĞŞ" in l and "[AL]" in l and "|Hplayer:Ali Kaya|h[Ali Kaya]|h" in l for l in bl), bl
     assert sum("Merhaba" in l for l in al) == 1, ("kendi mesajı bir kez görünmeli", al)
     # tam ad ayarı
-    berk.g.NS.db.fullNames = True
+    berk.g.NS.db.fullNames = False
     berk.g.NS.Signal(b"SETTINGS_CHANGED")
-    assert any("[Ali Kaya]" in l for l in berk.popout_lines())
+    assert any("[Ali]" in l for l in berk.popout_lines())
 
 
 def test_rate_limit_and_reopen(net):
@@ -540,6 +540,144 @@ def test_sync_queue_quiet(net):
         ali.L.eval(b"NS.SendBody")(b"GCircleS", b(f"Q|BE|x{i}"))
     assert ali.L.eval(b"NS.transport:QueueLength()") > 40
     assert not any("kuyru" in p for p in ali.prints()[before:]), "liste trafiği uyarı vermemeli"
+
+
+def test_no_wait_for_big_roster(net):
+    """Küçük guildden giren, büyük guildin listesi gelmeden de mesajları hemen görür."""
+    big = roster_of("Ali Kaya", *[f"Uye{i:04d} Soyadi" for i in range(900)])
+    ali = Client(net, "Ali", "Kaya", "Alfa", big)
+    banu = Client(net, "Banu", "Er", "Beta", BETA)
+    berk = Client(net, "Berk", "Can", "Beta", BETA)
+    net.run(6)
+    key = ali.L.eval(b'NS.Link.CreateFromText("Alfa=AL\\nBeta=BE")')
+    ali.L.eval(b"NS.SetLinkString")(key)
+    net.run(5)
+    banu.L.eval(b"NS.SetLinkString")(key)
+    net.run(27)
+    berk.L.eval(b"NS.SetLinkString")(key)
+    net.run(2)
+    assert berk.L.eval(b'NS.Roster.KnownCount("AL")') is None
+    ali.slash("GUILDCIRCLECHAT", "bekletme")
+    net.run(1)
+    assert sum("bekletme" in l for l in berk.popout_lines()) == 1
+    net.run(90)
+    assert berk.L.eval(b'NS.Roster.KnownCount("AL")') == 901
+    assert sum("bekletme" in l for l in berk.popout_lines()) == 1, "liste gelince yinelenmemeli"
+
+
+def test_new_member_message_kept(net):
+    """Guilde yeni girenin mesajı, liste güncellenince gösterilir; hiç eklenmeyeninki gösterilmez."""
+    ali, berk, _ = setup_pair(net)
+    berk.L.eval(b"NS.OnPayload")(b"GCircle", b"v1|M|n1|AL|1|yeni uye", b"Yeni Gelen")
+    berk.L.eval(b"NS.OnPayload")(b"GCircle", b"v1|M|n2|AL|1|yabanci", b"Yabanci Biri")
+    assert not any("yeni uye" in l for l in berk.popout_lines())
+    r = ali.g.CFG.roster
+    r[len(r) + 1] = ali.L.table_from([b"Yeni Gelen-Realm1", True])
+    ali.g.Fire(b"GUILD_ROSTER_UPDATE")
+    net.run(10)
+    assert any("yeni uye" in l for l in berk.popout_lines())
+    assert not any("yabanci" in l for l in berk.popout_lines())
+
+
+def test_tab_flash_and_spacing(net):
+    ali, berk, _ = setup_pair(net)
+    assert berk.g.GuildCirclePopOut.smf.spacing == 4
+    click(berk.g.GuildCirclePopOut.toTab)
+    flashing = lambda: berk.lua("FLASHING[ChatFrame3] == true")
+    ali.slash("GUILDCIRCLECHAT", "sekme acik")
+    net.run(1.5)
+    assert not flashing(), "sekme açıkken parlamamalı"
+    assert berk.g.ChatFrame3.spacing == 4
+    berk.lua("ClickTab(ChatFrame1)")
+    berk.slash("GUILDCIRCLECHAT", "kendi mesajim")
+    net.run(1.5)
+    assert not flashing(), "kendi mesajımız parlatmamalı"
+    ali.slash("GUILDCIRCLECHAT", "baska sekmede")
+    net.run(1.5)
+    assert flashing()
+    berk.lua("ClickTab(ChatFrame3)")
+    assert not flashing()
+    # sekme kapanınca Blizzard penceresinin aralığı eski hâline döner
+    berk.lua("FCF_Close(ChatFrame3)")
+    assert berk.g.ChatFrame3.spacing == 0
+
+
+def test_tab_glow_with_skinned_tabs(net):
+    """EllesmereUI Chat gibi Blizzard sekmelerini gizleyen addonlarda kendi parlamamız çıkar."""
+    ali, berk, _ = setup_pair(net)
+    berk.L.execute(b"ELLESMERE = true; GeneralDockManager = { GetAlpha = function() return 0 end }")
+    click(berk.g.GuildCirclePopOut.toTab)
+    glowing = lambda: berk.lua("NS.Tab._Glowing()")
+    ali.slash("GUILDCIRCLECHAT", "acikken")
+    net.run(1.5)
+    assert not glowing()
+    berk.lua("ClickTab(ChatFrame1)")
+    ali.slash("GUILDCIRCLECHAT", "kapaliyken")
+    net.run(1.5)
+    assert glowing() and not berk.lua("FLASHING[ChatFrame3] == true")
+    berk.lua("ClickTab(ChatFrame3)")
+    net.run(0.2)
+    assert not glowing()
+    assert berk.g.CountOnUpdate() == 0
+    assert berk.lua("ChatFrame3:GetSpacing()") == 0, "Ellesmere varken asıl pencerenin aralığına dokunma"
+
+
+def test_history_cleared_on_leave(net):
+    for tab in (False, True):
+        net = Net()
+        ali, berk, key = setup_pair(net)
+        if tab:
+            click(berk.g.GuildCirclePopOut.toTab)
+        ali.slash("GUILDCIRCLECHAT", "eski mesaj")
+        net.run(1.5)
+        lines = lambda: list((berk.g.ChatFrame3 if tab else berk.g.GuildCirclePopOut.smf).lines.values())
+        assert any(b"eski mesaj" in l for l in lines())
+        berk.g.NS.LeaveLink()
+        assert lines() == [], lines()
+        assert berk.lua("NS.HistoryCount()") == 0
+        berk.L.eval(b"NS.SetLinkString")(key)
+        net.run(5)
+        ali.slash("GUILDCIRCLECHAT", "yeni mesaj")
+        net.run(1.5)
+        assert len(lines()) == 1 and b"yeni mesaj" in lines()[0], lines()
+
+
+def test_roles(net):
+    ali, berk, _ = setup_pair(net)
+    ali.g.CFG.rank = 0
+    ali.g.CFG.officer = True
+    ali.slash("GUILDCIRCLECHAT", "lider yazdi")
+    berk.g.CFG.officer = True
+    berk.slash("GUILDCIRCLECHAT", "officer yazdi")
+    net.run(1.5)
+    for c in (ali, berk):
+        l = next(l for l in c.popout_lines() if "lider yazdi" in l)
+        assert "[Ali Kaya]|h|r |cffffd100[Lider]|r: " in l, l
+        l = next(l for l in c.popout_lines() if "officer yazdi" in l)
+        assert "[Officer]" in l and "[Lider]" not in l, l
+    berk.g.CFG.officer = False
+    berk.slash("GUILDCIRCLECHAT", "uye yazdi")
+    net.run(1.5)
+    l = next(l for l in ali.popout_lines() if "uye yazdi" in l)
+    assert "[Officer]" not in l and "[Lider]" not in l
+    # kendi guildimizde lider belliyse başkası lider görünemez
+    ali.L.execute(b"CFG.roster[1][3] = 0")
+    ali.g.Fire(b"GUILD_ROSTER_UPDATE")
+    net.run(5)
+    ali.L.eval(b"NS.OnPayload")(b"GCircle", b"v1|M|z1+L|AL|1|sahte lider", b"Ayse Demir")
+    l = next(l for l in ali.popout_lines() if "sahte lider" in l)
+    assert "[Lider]" not in l, l
+
+
+def test_settings_migration(net):
+    c = Client(net, "Ali", "Kaya", "Alfa", ALFA)
+    c.L.execute(b"GuildCircleDB = { fullNames = false, sound = true, mode = 'tab' }")
+    c.g.Fire(b"ADDON_LOADED", b"GuildCircle")
+    db = c.g.GuildCircleDB
+    assert db.fullNames is True and db.sound is None and db.mode == b"tab"
+    db.fullNames = False
+    c.g.Fire(b"ADDON_LOADED", b"GuildCircle")
+    assert db.fullNames is False, "kullanıcının seçimi korunmalı"
 
 
 def test_whisper_click_and_font(net):
