@@ -368,7 +368,7 @@ def test_publisher_single(net):
         c.g.Fire(b"GUILD_ROSTER_UPDATE")
     before = len(net.sent)
     net.run(40)
-    rs = [(c.name, m) for (c, p, m) in net.sent[before:] if p == b"GCircleS" and (m.startswith(b"v1|R|") or b"|C|" in m[:5])]
+    rs = [(c.name, m) for (c, p, m) in net.sent[before:] if p == b"GCircleS" and (m[:5] in (b"v1|R|", b"v1|D|") or b"|C|" in m[:5])]
     senders = {n for n, _ in rs}
     assert senders == {"Ali"}, senders
     assert berk.L.eval(b'NS.Roster.KnownCount("AL")') == 4
@@ -488,6 +488,58 @@ def test_big_roster(net):
     ali.slash("GUILDCIRCLECHAT", "liste sirasinda")
     net.run(1)
     assert any("liste sirasinda" in l for l in berk.popout_lines())
+
+
+def test_roster_diff(net):
+    big = roster_of("Ali Kaya", *[f"Uye{i:04d} Soyadi" for i in range(300)])
+    ali = Client(net, "Ali", "Kaya", "Alfa", big)
+    berk = Client(net, "Berk", "Can", "Beta", BETA)
+    net.run(6)
+    key = ali.L.eval(b'NS.Link.CreateFromText("Alfa=AL\\nBeta=BE")')
+    ali.L.eval(b"NS.SetLinkString")(key)
+    berk.L.eval(b"NS.SetLinkString")(key)
+    net.run(90)
+    assert berk.L.eval(b'NS.Roster.KnownCount("AL")') == 301
+    # Biri girer, biri çıkar: yalnız küçük bir fark gitmeli, tam liste değil
+    r = ali.g.CFG.roster
+    r[len(r) + 1] = ali.L.table_from([b"Yeni Gelen-Realm1", True])
+    ali.L.execute(b"table.remove(CFG.roster, 2)")       # Uye0000 ayrılır
+    before, prints = len(net.sent), len(ali.prints())
+    ali.g.Fire(b"GUILD_ROSTER_UPDATE")
+    net.run(10)
+    sync = [m for (c, p, m) in net.sent[before:] if c is ali and p == b"GCircleS"]
+    assert len(sync) == 1 and sync[0].startswith(b"v1|D|"), sync
+    assert b"+Yeni" in sync[0] and b"-Uye0000" in sync[0], sync[0]
+    assert berk.L.eval(b'NS.Roster.KnownCount("AL")') == 301
+    assert berk.L.eval(b'NS.Roster.IsMember("AL", "Yeni")') is True
+    assert berk.L.eval(b'NS.Roster.IsMember("AL", "Uye0000")') is False
+    assert not any("kuyru" in p for p in ali.prints()[prints:])
+    # Eski listeyi tutmayan alıcı farkı uygulamaz, tam listeyi ister
+    berk.L.execute(b'NS.Roster._Forget("AL")')
+    r[len(r) + 1] = ali.L.table_from([b"Ikinci Gelen-Realm1", True])
+    ali.g.Fire(b"GUILD_ROSTER_UPDATE")
+    net.run(90)
+    assert berk.L.eval(b'NS.Roster.KnownCount("AL")') == 302
+    assert berk.L.eval(b'NS.Roster.IsMember("AL", "Ikinci")') is True
+    # Çok kişi birden değişirse tam liste gider
+    for i in range(30):
+        r[len(r) + 1] = ali.L.table_from([b(f"Toplu{i:02d} Kisi-Realm1"), True])
+    before = len(net.sent)
+    ali.g.Fire(b"GUILD_ROSTER_UPDATE")
+    net.run(90)
+    kinds = {m[:5] for (c, p, m) in net.sent[before:] if c is ali and p == b"GCircleS"}
+    assert b"v1|D|" not in kinds, kinds
+    assert berk.L.eval(b'NS.Roster.KnownCount("AL")') == 332
+
+
+def test_sync_queue_quiet(net):
+    ali, berk, _ = setup_pair(net)
+    net.run(15)
+    before = len(ali.prints())
+    for i in range(60):
+        ali.L.eval(b"NS.SendBody")(b"GCircleS", b(f"Q|BE|x{i}"))
+    assert ali.L.eval(b"NS.transport:QueueLength()") > 40
+    assert not any("kuyru" in p for p in ali.prints()[before:]), "liste trafiği uyarı vermemeli"
 
 
 def test_whisper_click_and_font(net):

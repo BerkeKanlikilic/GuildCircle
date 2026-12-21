@@ -80,7 +80,8 @@ function Queue:Push(prefix, payload, target)
 	lane.payloads[tail] = payload
 	lane.targets[tail] = target or false
 	self.count = self.count + 1
-	if self.count > LONG_QUEUE and not self.warned then
+	-- Uyarı yalnız kullanıcının kendi mesajları için: arka plandaki liste eşitlemesi sessiz kalır.
+	if prefix == ns.PREFIX_CHAT and tail - lane.head + 1 > LONG_QUEUE and not self.warned then
 		self.warned = true
 		ns.Print(L.QUEUE_LONG, self.count)
 	end
@@ -129,6 +130,8 @@ function Queue:Pump(now)
 			end
 		end
 	end
+	local chat = self.lanes[ns.PREFIX_CHAT]
+	if not chat or chat.head > chat.tail then self.warned = false end
 	if self.count > 0 then
 		if not self.active then
 			self.active = true
@@ -139,7 +142,6 @@ function Queue:Pump(now)
 			self.active = false
 			self.frame:SetScript("OnUpdate", nil)
 		end
-		self.warned = false
 	end
 end
 

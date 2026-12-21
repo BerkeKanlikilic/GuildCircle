@@ -6,6 +6,8 @@
 --   H|<etiket>|<p ya da boş>|<liste özeti>   merhaba: kanala bağlanınca; "p" = yayıncı olduğunu düşünüyor
 --   Q|<etiket>|<bildiğim özet>              bu guildin listesini iste
 --   R|<etiket>|<özet>|<ad1,ad2,...>          üye listesi (normalize adlar, sıralı)
+--   D|<etiket>|<eski özet>|<yeni özet>|<+ad,-ad,...>   liste değişikliği (guilde giren/çıkan);
+--                                                  eski özeti tutmayan alıcı tam listeyi ister
 -- Listeler yalnız bellekte tutulur (SavedVariables'a yazılmaz).
 local _, ns = ...
 
@@ -22,9 +24,11 @@ local ROSTER_DEBOUNCE = 3       -- GUILD_ROSTER_UPDATE sonrası bekleme
 local BROADCAST_MIN_GAP = 30    -- aynı guildin listesini en sık bu kadar saniyede bir yayınla
 local REQUEST_MIN_GAP = 30      -- aynı guild için en sık bu kadar saniyede bir liste iste
 local REASSERT_GAP = 10
+local DIFF_MAX = 20             -- bundan çok değişiklik olursa tam liste gönderilir
 
 -- Kendi guildimiz
 local ownSet, ownOnline, ownSorted = {}, {}, {}
+local prevSet = {}              -- yeniden kurarken bir önceki liste (değişikliği bulmak için)
 local ownCount, ownHash, ownLoaded = 0, nil, false
 
 -- Diğer guildler: rosters[etiket] = { set = {ad=true}, hash = "...", count = n }
@@ -56,6 +60,9 @@ function Roster.IsMember(tag, key)
 end
 
 function Roster.OwnCount() return ownCount end
+
+-- Testler için: bir guildin listesini unut (eski listeyi tutmayan alıcı).
+function Roster._Forget(tag) rosters[tag] = nil end
 
 function Roster.KnownCount(tag)
 	local r = rosters[tag]
@@ -124,6 +131,34 @@ local function wantBroadcast()
 	if not broadcastTimer then broadcastNow() end
 end
 
+-- Guilde giren/çıkan oldu: bütün listeyi değil yalnız farkı gönder (prevSet -> ownSet).
+local diffParts = {}
+local function sendDiff(oldHash)
+	if not canSend() or not oldHash then return wantBroadcast() end
+	local n = 0
+	for k in pairs(ownSet) do
+		if not prevSet[k] then
+			n = n + 1
+			if n > DIFF_MAX then break end
+			diffParts[n] = "+" .. k
+		end
+	end
+	if n <= DIFF_MAX then
+		for k in pairs(prevSet) do
+			if not ownSet[k] then
+				n = n + 1
+				if n > DIFF_MAX then break end
+				diffParts[n] = "-" .. k
+			end
+		end
+	end
+	local body = n <= DIFF_MAX and n > 0 and format("D|%s|%s|%s|%s", ns.myTag, oldHash, ownHash, tconcat(diffParts, ",", 1, n))
+	wipe(diffParts)
+	if not body then return wantBroadcast() end
+	lastBroadcastHash = ownHash
+	ns.SendBody(ns.PREFIX_SYNC, body)
+end
+
 ---------------------------------------------------------------------------
 -- Kendi guild listemiz
 ---------------------------------------------------------------------------
@@ -136,6 +171,7 @@ local function rebuildOwn()
 	end
 	local total = GetNumGuildMembers()
 	if not total or total == 0 then return end
+	ownSet, prevSet = prevSet, ownSet
 	wipe(ownSet); wipe(ownOnline)
 	local n = 0
 	for i = 1, total do
@@ -166,7 +202,7 @@ local function rebuildOwn()
 		-- İlk listede özetimiz belli oldu: yayıncıysak diğer guildler öğrensin.
 		if helloSent and iAmPublisher() then sendHello() end
 	elseif oldHash ~= ownHash and iAmPublisher() then
-		wantBroadcast()
+		sendDiff(oldHash)
 	elseif not wasPublisher and iAmPublisher() then
 		-- Önceki yayıncı çevrimdışı oldu, görev bize geçti: duyur.
 		sendHello()
@@ -261,6 +297,33 @@ ns.handlers.R = function(body, _, key)
 	if not set[key] then return end
 	if cur and not cur.set[key] then return end
 	rosters[tag] = { set = set, hash = hash, count = n }
+	ns.Signal("ROSTER_CHANGED", tag)
+	ns.ReplayPending(tag)
+end
+
+ns.handlers.D = function(body, _, key)
+	local tag, oldHash, newHash, changes = strmatch(body, "^D|([^|]*)|([^|]*)|([^|]*)|(.*)$")
+	local link = ns.link
+	if not tag or not link or not link.byTag[tag] or tag == ns.myTag then return end
+	local cur = rosters[tag]
+	if cur and cur.hash == newHash then return end
+	-- Eski listeyi tutmuyorsak farkı uygulayamayız: tam listeyi iste.
+	if not cur or cur.hash ~= oldHash then return requestRoster(tag, newHash) end
+	if not cur.set[key] then return end
+	local set = {}
+	for k in pairs(cur.set) do set[k] = true end
+	for sign, name in strgmatch(changes, "([%+%-])([^,]+)") do
+		set[name] = sign == "+" or nil
+	end
+	if not set[key] then return end
+	local sorted, n = {}, 0
+	for k in pairs(set) do
+		n = n + 1
+		sorted[n] = k
+	end
+	tsort(sorted)
+	if ns.Hash(tconcat(sorted, ",")) ~= newHash then return requestRoster(tag, newHash) end
+	rosters[tag] = { set = set, hash = newHash, count = n }
 	ns.Signal("ROSTER_CHANGED", tag)
 	ns.ReplayPending(tag)
 end
