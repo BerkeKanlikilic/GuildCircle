@@ -12,6 +12,10 @@
 -- Kuyruk: prefix başına token bucket (10 kapasite, saniyede 1 yenilenir). Sunucu kısıtlama ya da
 -- kilit döndürürse yük kuyrukta kalır, artan bekleme ile yeniden denenir; asla düşürülmez.
 -- OnUpdate yalnız kuyrukta yük varken bağlıdır.
+--
+-- Sohbet önceliklidir. API'nin "gönderildi" demesi mesajın ulaştığı anlamına gelmez: sunucu fazlasını kendi
+-- sırasında bekletir ve arkasına yazılan sohbet de gecikir. Bu yüzden arka plan eşitlemesi (PREFIX_SYNC),
+-- kendi yankısını veren taşımalarda (t.echoes) önceki mesaj kanaldan geri gelmeden yenisini göndermez.
 local _, ns = ...
 local L = ns.L
 
@@ -24,6 +28,10 @@ local REFILL_PER_SEC = 1
 local PUMP_INTERVAL = 0.1
 local LONG_QUEUE = 30
 local MAX_BACKOFF = 15
+local CHAT_MAX_BACKOFF = 2   -- sohbet uzun beklemesin
+local ECHO_TIMEOUT = 20      -- yankı kaybolursa bu kadar sonra devam et
+local SLOW_ECHO = 1.5        -- yankı bundan geç geldiyse sunucu zorlanıyor: eşitleme o sürenin yarısı kadar ara verir
+local MAX_REST = 10
 
 local R = Enum and Enum.SendAddonMessageResult or {}
 local SUCCESS = R.Success or 0
@@ -49,6 +57,8 @@ local function newLane(prefix, now)
 		head = 1, tail = 0,
 		tokens = BUCKET_CAPACITY, stamp = now,
 		nextTry = 0, backoff = 0,
+		pushed = 0, done = 0,          -- toplam sayılar (Mark / Passed)
+		flying = nil, flyingSince = 0, -- yankısı beklenen son yük
 	}
 end
 
@@ -79,6 +89,7 @@ function Queue:Push(prefix, payload, target)
 	lane.tail = tail
 	lane.payloads[tail] = payload
 	lane.targets[tail] = target or false
+	lane.pushed = lane.pushed + 1
 	self.count = self.count + 1
 	-- Uyarı yalnız kullanıcının kendi mesajları için: arka plandaki liste eşitlemesi sessiz kalır.
 	if prefix == ns.PREFIX_CHAT and tail - lane.head + 1 > LONG_QUEUE and not self.warned then
@@ -95,32 +106,72 @@ local function refill(lane, now)
 	lane.stamp = now
 end
 
+local function inFlight(lane, now)
+	return lane ~= nil and lane.flying ~= nil and now - lane.flyingSince < ECHO_TIMEOUT
+end
+
+-- Eşitleme şimdi gönderebilir mi: sırada ya da yolda sohbet yok, önceki eşitleme mesajı da ulaştı.
+function Queue:SyncMayGo(now)
+	if not self.owner.echoes then return true end
+	local chat = self.lanes[ns.PREFIX_CHAT]
+	if chat and (chat.head <= chat.tail or inFlight(chat, now)) then return false end
+	return not inFlight(self.lanes[ns.PREFIX_SYNC], now)
+end
+
+-- Kendi mesajımız kanaldan geri geldi.
+function Queue:Echo(prefix, payload)
+	local lane = self.lanes[prefix]
+	if not lane or lane.flying ~= payload then return end
+	local now = GetTime()
+	local took = now - lane.flyingSince
+	lane.flying = nil
+	if took > SLOW_ECHO then
+		local sync = self.lanes[ns.PREFIX_SYNC]
+		if sync then sync.nextTry = math.max(sync.nextTry, now + min(took * 0.5, MAX_REST)) end
+	end
+end
+
+-- Mark: şu ana kadar sıraya girenler. Passed: o ana kadarkilerin hepsi gönderildi mi.
+function Queue:Mark(prefix)
+	local lane = self.lanes[prefix]
+	return lane and lane.pushed or 0
+end
+
+function Queue:Passed(prefix, mark)
+	local lane = self.lanes[prefix]
+	return not lane or lane.done >= mark
+end
+
 function Queue:Pump(now)
 	local owner = self.owner
 	for _, lane in pairs(self.lanes) do
+		local sync = lane.prefix == ns.PREFIX_SYNC
 		if lane.head <= lane.tail and now >= lane.nextTry then
 			refill(lane, now)
-			while lane.head <= lane.tail and lane.tokens >= 1 do
+			while lane.head <= lane.tail and lane.tokens >= 1 and (not sync or self:SyncMayGo(now)) do
 				if not owner:IsReady() then
 					lane.nextTry = now + 2
 					break
 				end
 				local h = lane.head
 				local target = lane.targets[h]
-				local r = owner:RawSend(lane.prefix, lane.payloads[h], target or nil)
+				local payload = lane.payloads[h]
+				local r = owner:RawSend(lane.prefix, payload, target or nil)
 				if r == true or r == nil then r = SUCCESS end
 				self.lastResult = r
 				if r == SUCCESS or not RETRY[r] then
 					-- Başarılı ya da kalıcı hata (ör. geçersiz yük): sıradan çıkar.
 					lane.payloads[h], lane.targets[h] = nil, nil
 					lane.head = h + 1
+					lane.done = lane.done + 1
+					if owner.echoes and r == SUCCESS then lane.flying, lane.flyingSince = payload, now end
 					self.count = self.count - 1
 					lane.tokens = lane.tokens - 1
 					lane.backoff = 0
 				else
 					-- Sunucu kısıtladı ya da kilitli (savaş/instance): sessizce bekle, sonra tekrar dene.
 					lane.tokens = 0
-					lane.backoff = lane.backoff > 0 and min(lane.backoff * 2, MAX_BACKOFF) or 1
+					lane.backoff = lane.backoff > 0 and min(lane.backoff * 2, sync and MAX_BACKOFF or CHAT_MAX_BACKOFF) or 1
 					lane.nextTry = now + lane.backoff
 					break
 				end
@@ -149,6 +200,7 @@ function Queue:Clear()
 	for _, lane in pairs(self.lanes) do
 		for i = lane.head, lane.tail do lane.payloads[i], lane.targets[i] = nil, nil end
 		lane.head, lane.tail = 1, 0
+		lane.done, lane.flying = lane.pushed, nil
 	end
 	self.count = 0
 	self:Pump(GetTime())
@@ -157,6 +209,8 @@ end
 -- Taşımalar için ortak metotlar (mixin).
 ns.TransportBase = {
 	Send = function(self, prefix, payload) self.queue:Push(prefix, payload) end,
+	Mark = function(self, prefix) return self.queue:Mark(prefix) end,
+	Passed = function(self, prefix, mark) return self.queue:Passed(prefix, mark) end,
 	QueueLength = function(self) return self.queue.count end,
 	LastResult = function(self) return self.queue.lastResult end,
 	ChannelNumber = function() return 0 end,

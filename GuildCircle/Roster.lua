@@ -23,6 +23,7 @@ ns.Roster = Roster
 local ROSTER_DEBOUNCE = 3       -- GUILD_ROSTER_UPDATE sonrası bekleme
 local BROADCAST_MIN_GAP = 30    -- aynı guildin listesini en sık bu kadar saniyede bir yayınla
 local REQUEST_MIN_GAP = 30      -- aynı guild için en sık bu kadar saniyede bir liste iste
+local SAME_ASK = 5             -- aynı kişinin bu kadar saniye içindeki ikinci isteği tekrar sayılır
 local REASSERT_GAP = 10
 local DIFF_MAX = 20             -- bundan çok değişiklik olursa tam liste gönderilir
 
@@ -281,9 +282,16 @@ ns.handlers.H = function(body, _, key)
 	end
 end
 
+-- Katılan kişi listeyi arka arkaya iki kez isteyebilir (önce kanala girince, sonra merhabamızı duyunca).
+-- İlk isteğinden sonra yayın başladıysa ikincisi için bütün liste yeniden gönderilmez.
+local askedAt = {}
+
 ns.handlers.Q = function(body, _, key)
 	local tag, hash = strmatch(body, "^Q|([^|]*)|([^|]*)$")
 	if not tag or tag ~= ns.myTag or key == ns.myKey then return end
+	local now, before = GetTime(), askedAt[key]
+	askedAt[key] = now
+	if before and now - before <= SAME_ASK and lastBroadcastTime >= before and lastBroadcastHash == ownHash then return end
 	if ownLoaded and hash ~= ownHash and iAmPublisher() then wantBroadcast() end
 end
 
@@ -339,6 +347,7 @@ end
 ---------------------------------------------------------------------------
 
 ns.Listen("LINK_CHANGED", function(link)
+	wipe(askedAt)
 	wipe(rosters); wipe(addonUsers); wipe(lastRequest); wipe(lastRequestHash)
 	lastBroadcastTime, lastBroadcastHash, broadcastWanted = -1000, nil, false
 	helloSent = false

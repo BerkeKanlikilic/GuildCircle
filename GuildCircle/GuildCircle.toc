@@ -3,7 +3,7 @@
 ## Notes: A shared chat for several guilds. Create a circle, share the key, chat together. Doesn't touch guild chat.
 ## Notes-trTR: Birden çok guild için ortak sohbet. Ortak sohbeti oluştur, anahtarı paylaş, birlikte yazış. Guild sohbetine dokunmaz.
 ## Author: Berke
-## Version: 0.6.0
+## Version: 0.6.1
 ## IconTexture: Interface\AddOns\GuildCircle\Media\icon
 ## Category-enUS: Chat & Communication
 ## SavedVariables: GuildCircleDB

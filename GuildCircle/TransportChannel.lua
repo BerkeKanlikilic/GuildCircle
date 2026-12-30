@@ -14,7 +14,7 @@ local Channel = {}
 Channel.__index = Channel
 
 function ns.NewChannelTransport(name, password)
-	local t = setmetatable({ kind = "CHANNEL", name = name, lname = strlower(name), password = password or "" }, Channel)
+	local t = setmetatable({ kind = "CHANNEL", echoes = true, name = name, lname = strlower(name), password = password or "" }, Channel)
 	return ns.MakeTransport(t)
 end
 
@@ -116,5 +116,8 @@ function Channel:OnAddonMessage(prefix, text, chatType, sender, _, localID, chan
 	if not ours and localID and localID ~= 0 then
 		ours = localID == self:ChannelNumber()
 	end
-	if ours then ns.OnPayload(prefix, text, sender) end
+	if ours then
+		self.queue:Echo(prefix, text)
+		ns.OnPayload(prefix, text, sender)
+	end
 end

@@ -44,9 +44,11 @@ local FULL_QUEUE = 3        -- kuyrukta bundan az mesaj kalınca sıradaki parç
 local data = {}             -- [etiket] = { list = {...}, total = n, time = t }
 local lastAsk, askingSince = {}, {}
 local lastAnswer, answerToken = -1000, nil
+local answerVia, answerMark -- son cevabın gittiği taşıma ve kuyruktaki yeri
 local full = {}             -- [etiket] = { members = {ad = üye}, got = n, parts = n, time = tamamlanma zamanı }
 local lastFullAsk = {}
 local lastFullAnswer, fullToken = -1000, nil
+local fullVia               -- bütün üyeler listesi şu an bu taşımadan gönderiliyor
 local wantFull = false
 local watching = false
 local lastOwnRefresh = -1000
@@ -147,6 +149,12 @@ local function sendAnswer()
 	end
 	ns.SendBody(ns.PREFIX_SYNC, format("O|%s|%d|%s|%s|%s", ns.myTag, own.total,
 		tconcat(ranks, ";"), tconcat(zones, ";"), tconcat(parts, ",")))
+	answerVia, answerMark = ns.transport, ns.transport:Mark(ns.PREFIX_SYNC)
+end
+
+-- Önceki cevap hâlâ kuyrukta mı: yavaş sunucuda aynı liste üst üste yığılmasın.
+local function answering()
+	return answerVia ~= nil and answerVia == ns.transport and not answerVia:Passed(ns.PREFIX_SYNC, answerMark)
 end
 
 local function claimAnswer(token)
@@ -164,7 +172,7 @@ ns.handlers.W = function(body, _, key)
 	local now = GetTime()
 	for tag in strgmatch(tags, "[^,]+") do
 		if tag == ns.myTag then
-			if not answerToken and now - lastAnswer >= ANSWER_GAP then
+			if not answerToken and now - lastAnswer >= ANSWER_GAP and not answering() then
 				local token = {}
 				answerToken = token
 				-- Yayıncı hemen cevaplar. O eski sürümdeyse ya da yoksa diğerlerinden ilk davranan.
@@ -215,8 +223,14 @@ local function sendFull()
 	table.sort(all, function(a, b) return a.key < b.key end)
 	local parts, transport = math.ceil(#all / FULL_PART), ns.transport
 	local i = 1
+	fullVia = transport
 	local function step()
-		if ns.transport ~= transport or i > parts then return end
+		if ns.transport ~= transport then return end
+		if i > parts then
+			fullVia = nil
+			lastFullAnswer = GetTime()
+			return
+		end
 		if transport:QueueLength() < FULL_QUEUE then
 			local recs = {}
 			for n = (i - 1) * FULL_PART + 1, math.min(i * FULL_PART, #all) do
@@ -247,7 +261,7 @@ ns.handlers.V = function(body, _, key)
 	local now = GetTime()
 	for tag in strgmatch(tags, "[^,]+") do
 		if tag == ns.myTag then
-			if not fullToken and now - lastFullAnswer >= FULL_ANSWER_GAP then
+			if not fullToken and fullVia ~= ns.transport and now - lastFullAnswer >= FULL_ANSWER_GAP then
 				local token = {}
 				fullToken = token
 				if ns.Roster.Publisher() == ns.myKey then

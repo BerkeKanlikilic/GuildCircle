@@ -36,6 +36,7 @@ class Net:
         self.events = []        # (zaman, fn)
         self.lockdown_until = -1
         self.sent = []          # (gönderen, prefix, yük)
+        self.drain = None       # saniyede kaç mesaj dağıtılır (gönderen başına, sunucudaki sıra); None = sınırsız
 
     def at(self, delay, fn):
         self.events.append((self.now + delay, fn))
@@ -59,6 +60,7 @@ class Client:
         self.name, self.surname = name, surname
         self.full = f"{name} {surname}"
         self.buckets = {}
+        self.drained = 0.0
         self.chan_no = {}
         L = lupa.LuaRuntime(encoding=None, unpack_returned_tuples=True)
         self.L = L
@@ -137,12 +139,16 @@ class Client:
         self.buckets[prefix] = (tokens - 1, self.net.now)
         self.net.sent.append((self, prefix, msg))
         sender = b(self.full)
+        delay = 0.05
+        if self.net.drain:      # sunucu kabul eder ama sırayla, yavaş dağıtır
+            self.drained = max(self.drained, self.net.now) + 1 / self.net.drain
+            delay += self.drained - self.net.now
         for m in list(self.net.channels[name]["members"]):
             def deliver(m=m):
                 no = m.chan_no.get(name, 0)
                 if no:
                     m.g.Fire(b"CHAT_MSG_ADDON", prefix, msg, b"CHANNEL", sender, b"", 0, no, name, 0)
-            self.net.at(0.05, deliver)
+            self.net.at(delay, deliver)
         return 0
 
     # --- Test yardımcıları ---
@@ -719,6 +725,42 @@ def test_members_rejects_outsider(net):
     rows = _rows(ali)
     assert not any("Hirsiz" in r[1] for r in rows)
     assert [r[2] for r in rows if "Berk Can" in r[1]] == [7] and [r[2] for r in rows if "Ali Kaya" in r[1]] == [60]
+
+
+def test_chat_during_member_sync(net):
+    """Kalabalık guildin listesi giderken, sunucu yavaş dağıtsa bile sohbet gecikmemeli."""
+    names = [f"Uye{i:04d} Soyadi" for i in range(915)]
+    ali, berk = Client(net, "Ali", "Kaya", "Alfa", roster_of("Ali Kaya", *names)), Client(net, "Berk", "Can", "Beta", BETA)
+    for i in range(1, 916):
+        _set_member(ali, i, online=i <= 42, rank=i % 6, zone=f"Bolge {i % 20}")
+    net.run(6)
+    net.drain = 0.5
+    key = ali.L.eval(b'NS.Link.CreateFromText("Alfa=AL\\nBeta=BE")')
+    ali.L.eval(b"NS.SetLinkString")(key)
+    berk.L.eval(b"NS.SetLinkString")(key)
+    net.run(3)
+    berk.g.NS.RosterWindow.Show()
+    berk.g.NS.Members.WantOffline(True)
+    start, worst = net.now, 0
+    for i in range(40):
+        ali.slash("GUILDCIRCLECHAT", f"deneme{i}.")
+        t0 = net.now
+        while not any(f"deneme{i}." in l for l in berk.popout_lines()):
+            net.run(0.25)
+            assert net.now - t0 < 120, f"deneme{i} hiç gelmedi"
+        worst = max(worst, net.now - t0)
+        net.run(5)
+    t0 = net.now
+    while not berk.g.NS.Members.Offline(b"AL")[1] and net.now - t0 < 900:
+        net.run(5)
+    offline, done = berk.g.NS.Members.Offline(b"AL")
+    full = sum(1 for _, _, m in net.sent if b"F|AL|1|" in m)
+    lists = len({m.split(b"|")[2] for c, _, m in net.sent if c is ali and m[:5] == b"v1|C|" and b"|R|AL|" in m or b"R|AL|" in m[:30]})
+    assert lists == 1, f"isim listesi {lists} kez gönderildi"
+    print(f"      en uzun sohbet gecikmesi {worst:.1f} sn, liste {net.now - start:.0f} sn")
+    assert done and len(list(offline.values())) == 916 - 42 - 1, len(list(offline.values()))
+    assert full == 1, f"bütün liste {full} kez gönderildi"
+    assert worst <= 5, worst
 
 
 def test_members_big_guild(net):
