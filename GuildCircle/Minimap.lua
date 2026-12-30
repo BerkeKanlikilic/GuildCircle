@@ -1,4 +1,4 @@
--- Minimap düğmesi (kütüphanesiz): sol tık sohbet, sağ tık GuildCircle penceresi; sürüklenerek
+-- Minimap düğmesi (kütüphanesiz): sol tık sohbet, sağ tık GuildCircle penceresi, Shift+tık üyeler; sürüklenerek
 -- minimap çevresinde taşınır. Ayarlardan gizlenebilir.
 local _, ns = ...
 local L = ns.L
@@ -28,7 +28,7 @@ end
 -- İpucu satırları da sohbet fontuyla; ipucu kapanınca eski fontlar geri konur.
 local saved = {}
 local function tooltipFont(apply)
-	for i = 1, 3 do
+	for i = 1, 4 do
 		local fs = _G["GameTooltipTextLeft" .. i]
 		if fs then
 			if apply then
@@ -41,6 +41,7 @@ local function tooltipFont(apply)
 		end
 	end
 end
+MM.TooltipFont = tooltipFont
 
 local function create()
 	local b = CreateFrame("Button", "GuildCircleMinimapButton", Minimap)
@@ -66,7 +67,9 @@ local function create()
 	border:SetPoint("TOPLEFT")
 
 	b:SetScript("OnClick", function(_, mouse)
-		if mouse == "RightButton" then
+		if ns.link and IsShiftKeyDown() then
+			ns.RosterWindow.Toggle()
+		elseif mouse == "RightButton" then
 			ns.Main.Toggle()
 		elseif ns.link then
 			if ns.db.mode == "popout" then ns.PopOut.Toggle() else ns.Main.OpenChat() end
@@ -81,6 +84,7 @@ local function create()
 		GameTooltip:AddLine(L.ADDON)
 		GameTooltip:AddLine(L.MINIMAP_TIP_LEFT, 1, 1, 1)
 		GameTooltip:AddLine(L.MINIMAP_TIP_RIGHT, 1, 1, 1)
+		if ns.link then GameTooltip:AddLine(L.MINIMAP_TIP_SHIFT, 1, 1, 1) end
 		tooltipFont(true)
 		GameTooltip:Show()
 	end)

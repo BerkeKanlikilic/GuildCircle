@@ -24,6 +24,8 @@ local function classColor(classID)
 	return c
 end
 
+D.ClassColor = classColor
+
 -- Blizzard'ın sohbet zaman damgası ayarına uyar.
 local function timestampFormat()
 	if ChatFrameUtil and ChatFrameUtil.GetTimestampFormat then return ChatFrameUtil.GetTimestampFormat() end
@@ -120,8 +122,5 @@ end
 function D.SetMode(mode)
 	if ns.db.mode == mode then return end
 	ns.db.mode = mode
-	if mode == "tab" then
-		ns.Tab.Ensure()
-	end
 	ns.Signal("SETTINGS_CHANGED")
 end

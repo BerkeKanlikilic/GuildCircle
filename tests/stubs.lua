@@ -24,7 +24,7 @@ GetGuildInfo = function() return CFG.guild, "Rank", CFG.rank or 5 end
 GetNumGuildMembers = function() return CFG.rosterLoaded and #CFG.roster or 0 end
 GetGuildRosterInfo = function(i)
 	local r = CFG.roster[i]
-	return r[1], "Rank", r[3] or 5, 60, "Warrior", "Zone", "", "", r[2]
+	return r[1], "Rank" .. (r[3] or 5), r[3] or 5, r[5] or 60, "Warrior", r[4] or "Zone", "gizli not", "gizli officer notu", r[2], 0, "WARRIOR"
 end
 C_GuildInfo = { GuildRoster = function() PY.after(0.3, "roster") end, IsGuildOfficer = function() return CFG.officer == true end }
 ERR_FRIEND_OFFLINE_S = "%s has gone offline."
@@ -69,7 +69,11 @@ Base.Show = function(self)
 	self.shown = true
 	if not was and self.scripts.OnShow then self.scripts.OnShow(self) end
 end
-Base.Hide = function(self) self.shown = false end
+Base.Hide = function(self)
+	local was = self.shown
+	self.shown = false
+	if was and self.scripts.OnHide then self.scripts.OnHide(self) end
+end
 Base.IsShown = function(self) return self.shown end
 Base.SetShown = function(self, v) if v then self:Show() else self:Hide() end end
 Base.CreateFontString = function() return newObj() end

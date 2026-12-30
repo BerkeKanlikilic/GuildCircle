@@ -54,7 +54,7 @@ class Net:
 
 
 class Client:
-    def __init__(self, net, name, surname, guild, roster, realm="Realm1", class_id=1, ts=None, locale="trTR"):
+    def __init__(self, net, name, surname, guild, roster, realm="Realm1", class_id=1, ts=None, locale="trTR", key=None):
         self.net = net
         self.name, self.surname = name, surname
         self.full = f"{name} {surname}"
@@ -82,6 +82,8 @@ class Client:
         L.execute(open(os.path.join(HERE, "stubs.lua"), "rb").read())
         g.LoadAddon(b(ADDON.replace("\\", "/")), L.table_from([b(f) for f in toc_files()]))
         net.clients.append(self)
+        if key:     # daha önce katılmış oyuncu yeniden giriyor
+            g.GuildCircleDB = L.table_from({b"linkString": key, b"onboarded": True, b"schema": 2})
         g.Fire(b"ADDON_LOADED", b"GuildCircle")
         g.Fire(b"PLAYER_LOGIN")
         g.Fire(b"PLAYER_ENTERING_WORLD", True, False)
@@ -426,7 +428,7 @@ def test_testmode_flood(net):
 
 def test_tab_mode(net):
     ali, berk, _ = setup_pair(net)
-    berk.L.eval(b'NS.Display.SetMode("tab")')
+    berk.g.NS.Display.SwitchTo(b"tab")
     ali.slash("GUILDCIRCLECHAT", "sekmeye")
     net.run(1.5)
     ali.slash("GUILDCIRCLECHAT", "sekmeye iki")
@@ -488,6 +490,292 @@ def test_big_roster(net):
     ali.slash("GUILDCIRCLECHAT", "liste sirasinda")
     net.run(1)
     assert any("liste sirasinda" in l for l in berk.popout_lines())
+
+
+def _rows(client):
+    out = []
+    for r in client.g.GuildCircleRoster.rows.values():
+        if r.shown:
+            out.append(tuple((lambda t: t.decode() if isinstance(t, bytes) else t)(c.text) for c in r.cells.values()))
+    return out
+
+
+def _sync_sent(net, letter, since=0):
+    return [(s, m) for s, p, m in net.sent[since:] if p == b"GCircleS" and m.startswith(b"v1|" + letter + b"|")]
+
+
+def _set_member(client, i, online=True, rank=5, zone="Zone", level=60):
+    r = client.g.CFG.roster[i]
+    r[2], r[3], r[4], r[5] = online, rank, b(zone), level
+
+
+def test_members_window(net):
+    ali, berk, _ = setup_pair(net)
+    _set_member(berk, 1, zone="Ironforge", level=42, rank=0)
+    _set_member(berk, 2, online=False)
+    _set_member(ali, 2, online=False)
+    mark = len(net.sent)
+    net.run(120)
+    assert not [m for _, p, m in net.sent[mark:] if m[3:5] in (b"W|", b"A|", b"O|")], "pencere kapalıyken mesaj gitmemeli"
+    ali.g.NS.Main.Show(b"linked")
+    click(_view(ali, "linked").roster)
+    assert "bekleniyor" in ali.g.GuildCircleRoster.status.text.decode()
+    net.run(6)
+    rows = _rows(ali)
+    assert [(r[0], r[2], r[3], r[4]) for r in rows if "Berk Can" in r[1]] == [("BE", 42, "Rank0", "Ironforge")], rows
+    assert not any("Banu" in r[1] or "Ayse" in r[1] for r in rows), "çevrimdışı görünmemeli"
+    assert {r[0] for r in rows} == {"AL", "BE"}
+    tabs = [t.text.decode() for t in ali.g.GuildCircleRoster.tabs.values()]
+    assert tabs == ["Hepsi", "AL 2/3", "BE 1/2"], tabs
+    assert not any(b"gizli" in m for _, _, m in net.sent), "notlar paylaşılmamalı"
+    # yaklaşık dakikada bir yenilenir
+    _set_member(berk, 2)
+    mark = len(net.sent)
+    net.run(75)
+    assert any("Banu Er" in r[1] for r in _rows(ali))
+    assert len(_sync_sent(net, b"O", mark)) <= 2
+    # guild sekmesi, sıralama, arama, fısıltı
+    f = ali.g.GuildCircleRoster
+    click(f.tabs[3])
+    assert {r[0] for r in _rows(ali)} == {"BE"}
+    click(f.headers[3])
+    assert [r[2] for r in _rows(ali)] == [60, 42]
+    f.search.text = b"BERK"
+    f.search.scripts.OnTextChanged(f.search)
+    assert len(_rows(ali)) == 1
+    f.rows[1].scripts.OnClick(f.rows[1], b"LeftButton")
+    assert ali.g.LAST_ITEMREF.link == b"player:Berk Can"
+    # kapanınca durur, sohbetten çıkınca kapanır
+    ali.g.NS.RosterWindow.Hide()
+    mark = len(net.sent)
+    net.run(150)
+    assert not _sync_sent(net, b"W", mark)
+    ali.g.NS.RosterWindow.Show()
+    ali.g.NS.LeaveLink()
+    assert not f.shown
+    assert ali.g.CountOnUpdate() == 0
+
+
+def test_members_offline(net):
+    names = [f"Uye{i:04d} Soyadi" for i in range(499)]
+    ali, berk = Client(net, "Ali", "Kaya", "Alfa", roster_of("Ali Kaya", *names)), Client(net, "Berk", "Can", "Beta", BETA)
+    for i in range(1, 501):
+        _set_member(ali, i, online=i <= 40, rank=i % 3, level=5 if i == 500 else 60)
+    _set_member(berk, 2, online=False)
+    net.run(6)
+    key = ali.L.eval(b'NS.Link.CreateFromText("Alfa=AL\\nBeta=BE")')
+    ali.L.eval(b"NS.SetLinkString")(key)
+    berk.L.eval(b"NS.SetLinkString")(key)
+    net.run(60)
+    berk.g.NS.RosterWindow.Show()
+    net.run(15)
+    f = berk.g.GuildCircleRoster
+    assert not _sync_sent(net, b"V"), "kutu işaretlenmeden çevrimdışılar sorulmamalı"
+    assert not any("Banu" in r[1] for r in _rows(berk))
+    def tick_box(on):
+        f.offline.checked = on
+        click(f.offline)
+    mark, t0 = len(net.sent), net.now
+    tick_box(True)
+    click(f.tabs[3])
+    assert [r[4] for r in _rows(berk) if "Banu Er" in r[1]] == ["Çevrimdışı"], "kendi guildimiz hemen görünmeli"
+    click(f.tabs[1])
+    net.run(8)
+    assert "geliyor: AL" in f.status.text.decode()
+    offline = lambda: berk.L.eval(b'(function() local l, d = NS.Members.Offline("AL") return #l, d end)()')
+    n, done = offline()
+    assert 0 < n < 460 and not done, "geldikçe görünmeli"
+    while not offline()[1] and net.now - t0 < 120:
+        net.run(1)
+    print(f"      500 uyenin tamami: {len(net.sent) - mark} mesaj, {net.now - t0:.0f} sn")
+    assert offline()[0] == 460
+    click(f.tabs[2])
+    rows = _rows(berk)
+    assert rows[0][4] == "Zone", "çevrimiçiler üstte"
+    f.search.text = b"uye0498"
+    f.search.scripts.OnTextChanged(f.search)
+    row, = _rows(berk)
+    assert "Uye0498 Soyadi" in row[1] and row[2:] == (5, "Rank2", "Çevrimdışı"), row
+    f.search.text = b""
+    # kutu kalkınca yalnız çevrimiçiler, yeni istek yok
+    tick_box(False)
+    mark = len(net.sent)
+    net.run(60)
+    assert all(r[4] != "Çevrimdışı" for r in _rows(berk)) and not _sync_sent(net, b"V", mark)
+    # yeniden işaretlenince eldeki liste hemen görünür, sormaz
+    tick_box(True)
+    assert offline()[0] == 460
+    net.run(30)
+    assert not _sync_sent(net, b"V", mark)
+
+
+def test_linked_right_after_login(net):
+    """Kanala 5 sn sonra bağlanılır; o arada kayıtlı sohbet 'bağlı değil' sayılmamalı."""
+    ali, berk, key = setup_pair(net)
+    ayse = Client(net, "Ayse", "Demir", "Alfa", ALFA, key=key)
+    net.run(1)
+    ayse.g.NS.RosterWindow.Show()
+    f = ayse.g.GuildCircleRoster
+    assert f is not None and f.shown and ayse.g.GuildCircleMain is None, "üyeler yerine tanıtım açılmamalı"
+    ayse.slash("GUILDCIRCLE", "")
+    assert ayse.lua("NS.Main.Current()") == b"linked"
+    assert "Bağlanıyor" in _view(ayse, "linked").status.text.decode()
+    assert "Bağlanıyor" in ayse.g.GuildCircleMini.text.text.decode()
+    ayse.slash("GUILDCIRCLECHAT", "erken")
+    net.run(0.5)
+    assert ayse.g.OPENED_CHAT == b"/gcc erken" and not any("bağlı değilsin" in p for p in ayse.prints())
+    net.run(3)
+    assert any("Ali Kaya" in r[1] for r in _rows(ayse)), "kendi guildimiz bağlanmayı beklemez"
+    net.run(20)
+    assert f.shown, "bağlanınca pencere kapanmamalı"
+    assert {r[0] for r in _rows(ayse)} == {"AL", "BE"}, _rows(ayse)
+    ayse.slash("GUILDCIRCLECHAT", "artik oldu")
+    net.run(1.5)
+    assert any("artik oldu" in l for l in berk.popout_lines())
+    ayse.g.NS.LeaveLink()
+    assert not f.shown
+
+
+def test_guild_window_icon(net):
+    ali, berk, _ = setup_pair(net)
+    assert ali.g.GuildCircleGuildTab is None
+    ali.L.execute(b"""CommunitiesFrame = CreateFrame("Frame")
+        for _, k in ipairs({ "ChatTab", "RosterTab", "GuildBenefitsTab", "GuildInfoTab", "GuildPreferredPlaySettingsTab" }) do
+            CommunitiesFrame[k] = CreateFrame("CheckButton")
+        end
+        CommunitiesFrame.GuildPreferredPlaySettingsTab:Hide()""")
+    ali.g.Fire(b"ADDON_LOADED", b"Blizzard_Communities")
+    tab = ali.g.GuildCircleGuildTab
+    same = lambda k: ali.lua(f"GuildCircleGuildTab.anchor == CommunitiesFrame.{k}")
+    assert tab.shown and same("GuildInfoTab") and not tab.check.shown
+    ali.lua("CommunitiesFrame.GuildPreferredPlaySettingsTab:Show()")
+    net.run(0.5)
+    assert same("GuildPreferredPlaySettingsTab"), "beşinci sekme çıkınca altına inmeli"
+    click(tab)
+    assert ali.g.GuildCircleRoster.shown and tab.check.shown
+    click(tab)
+    assert not ali.g.GuildCircleRoster.shown and not tab.check.shown
+    ali.L.execute(b"""for _, k in ipairs({ "ChatTab", "RosterTab", "GuildBenefitsTab", "GuildInfoTab", "GuildPreferredPlaySettingsTab" }) do
+        CommunitiesFrame[k]:Hide() end""")
+    net.run(0.5)
+    assert not tab.shown, "sekmeler gizliyken biz de gizli"
+    # ortak sohbet yokken tık ana pencereyi açar
+    ali.g.NS.LeaveLink()
+    ali.g.NS.Main.Hide()
+    click(tab)
+    assert ali.g.GuildCircleMain.shown
+
+
+def test_members_single_answer(net):
+    """Aynı guildden birçok addon kullanıcısı varken tek kişi cevaplar; cevabı herkes saklar."""
+    ali, berk, key = setup_pair(net)
+    banu = Client(net, "Banu", "Er", "Beta", BETA)
+    ayse = Client(net, "Ayse", "Demir", "Alfa", ALFA)
+    net.run(6)
+    for c in (banu, ayse):
+        c.L.eval(b"NS.SetLinkString")(key)
+    net.run(60)
+    ali.g.NS.RosterWindow.Show()
+    net.run(10)
+    assert len(_sync_sent(net, b"A")) == 1 and len(_sync_sent(net, b"O")) == 1
+    ayse.g.NS.RosterWindow.Show()
+    assert any("Berk Can" in r[1] for r in _rows(ayse)), "daha önce duyulan cevap hemen görünmeli"
+    net.run(10)
+    assert len(_sync_sent(net, b"O")) == 1
+    # yayıncı (Banu) eski sürümdeyse diğeri cevaplar
+    banu.L.execute(b"NS.handlers.W, NS.handlers.A, NS.handlers.O = nil, nil, nil")
+    mark = len(net.sent)
+    net.run(90)
+    answers = _sync_sent(net, b"O", mark)
+    assert answers and all(s is berk for s, _ in answers), answers
+    # eski sürüm sohbete devam eder
+    ali.slash("GUILDCIRCLECHAT", "eski surume selam")
+    net.run(1.5)
+    assert any("eski surume selam" in l for l in banu.popout_lines())
+
+
+def test_members_no_answer(net):
+    ali, berk, _ = setup_pair(net)
+    ali.g.NS.RosterWindow.Show()
+    net.run(6)
+    assert any("Berk Can" in r[1] for r in _rows(ali))
+    for ch in net.channels.values():
+        ch["members"].discard(berk)
+    net.run(240)
+    assert not any("Berk Can" in r[1] for r in _rows(ali)), "eski bilgi çevrimiçi diye kalmamalı"
+    st = ali.g.GuildCircleRoster.status.text.decode()
+    assert "bilgi alınamıyor: BE" in st, st
+    assert any("Ali Kaya" in r[1] for r in _rows(ali)), "kendi guildimiz görünmeye devam eder"
+
+
+def test_members_rejects_outsider(net):
+    ali, berk, _ = setup_pair(net)
+    ali.g.NS.RosterWindow.Show()
+    net.run(6)
+    berk.g.NS.SendBody(b"GCircleS", b"O|AL|1|x|y|Ali Kaya:1:1:1:1")
+    ali.g.NS.OnPayload(b"GCircleS", b"v1|O|BE|9|x|y|Hirsiz Kisi:1:1:1:1", b"Hirsiz Kisi")
+    ali.g.NS.OnPayload(b"GCircleS", b"v1|O|BE|9|x||Hirsiz Kisi:1:1:9:9,Berk Can:7:1:9:9,bozuk", b"Berk Can")
+    net.run(1)
+    rows = _rows(ali)
+    assert not any("Hirsiz" in r[1] for r in rows)
+    assert [r[2] for r in rows if "Berk Can" in r[1]] == [7] and [r[2] for r in rows if "Ali Kaya" in r[1]] == [60]
+
+
+def test_members_big_guild(net):
+    names = [f"Uye{i:04d} Soyadi" for i in range(999)]
+    ali, berk = Client(net, "Ali", "Kaya", "Alfa", roster_of("Ali Kaya", *names)), Client(net, "Berk", "Can", "Beta", BETA)
+    for i in range(1, 1001):
+        _set_member(ali, i, online=i <= 300, rank=i % 6, zone=f"Uzun Bolge Adi {i % 40}")
+    net.run(6)
+    key = ali.L.eval(b'NS.Link.CreateFromText("Alfa=AL\\nBeta=BE")')
+    ali.L.eval(b"NS.SetLinkString")(key)
+    berk.L.eval(b"NS.SetLinkString")(key)
+    net.run(60)
+    mark, t0 = len(net.sent), net.now
+    berk.g.NS.RosterWindow.Show()
+    while isinstance(berk.g.NS.Members.Get(b"AL"), tuple) and net.now - t0 < 60:
+        net.run(0.5)
+        assert "alınamıyor" not in berk.g.GuildCircleRoster.status.text.decode(), "liste yoldayken erken pes etmemeli"
+    print(f"      300 cevrimici: {len(net.sent) - mark} mesaj, {net.now - t0:.0f} sn")
+    d = berk.g.NS.Members.Get(b"AL")
+    assert len(list(d.list.values())) == 300 and d.total == 1000
+    f = berk.g.GuildCircleRoster
+    assert len(_rows(berk)) == 18 and f.bar.shown
+    for _ in range(200):
+        f.list.scripts.OnMouseWheel(f.list, -1)
+    assert len(_rows(berk)) == 18 and "Uye0298" in _rows(berk)[-1][1]
+    # kaydırma çubuğu: 324 piksel, tepesi 1000'de, ölçek 0.5 (imleç ekran pikselinde)
+    bar = f.bar
+    berk.L.execute(b"""DOWN, CY = true, 0
+        IsMouseButtonDown = function() return DOWN end
+        GetCursorPosition = function() return 0, CY end
+        GuildCircleRoster.bar.GetTop = function() return 1000 end
+        GuildCircleRoster.bar.GetEffectiveScale = function() return 0.5 end""")
+    def at(depth):
+        berk.g.CY = (1000 - depth) * 0.5
+    first = lambda: _rows(berk)[0][1]
+    before = first()
+    at(320)
+    bar.scripts.OnMouseDown(bar, b"LeftButton")
+    assert first() == before, "tutamaca basmak listeyi zıplatmamalı"
+    at(-500)
+    net.run(0.1)
+    assert "Ali Kaya" in first(), "en üste sürüklenmeli"
+    at(5000)
+    net.run(0.1)
+    assert "Uye0298" in _rows(berk)[-1][1]
+    berk.g.DOWN = False
+    bar.scripts.OnMouseUp(bar, b"LeftButton")
+    at(0)
+    net.run(0.1)
+    assert "Uye0298" in _rows(berk)[-1][1] and bar.scripts.OnUpdate is None, "bırakınca durmalı"
+    berk.g.DOWN = True
+    at(162)
+    bar.scripts.OnMouseDown(bar, b"LeftButton")
+    assert "Uye0139" in first(), first()  # Ali, Berk, Uye0000...: 142. satır
+    berk.g.NS.RosterWindow.Hide()
+    bar.scripts.OnHide(bar)
+    assert bar.scripts.OnUpdate is None
 
 
 def test_roster_diff(net):
@@ -599,6 +887,7 @@ def test_tab_flash_and_spacing(net):
     assert not flashing()
     # sekme kapanınca Blizzard penceresinin aralığı eski hâline döner
     berk.lua("FCF_Close(ChatFrame3)")
+    net.run(3)
     assert berk.g.ChatFrame3.spacing == 0
 
 
@@ -891,16 +1180,68 @@ def test_tab_closed_falls_back(net):
     assert berk.g.NS.db.mode == b"tab" and not pop.shown
     # sekme sağ tık > kapat
     berk.g.FCF_Close(berk.g.ChatFrame3)
+    net.run(3)
     assert berk.g.NS.db.mode == b"popout" and pop.shown
     assert any("ayrı pencereye" in p for p in berk.prints())
     # başka bir yoldan yok olduysa: ilk mesajda pencereye geçilir, mesaj kaybolmaz
     click(pop.toTab)
     berk.lua("(function() CHATNAMES[3] = '' end)()")
     ali.slash("GUILDCIRCLECHAT", "kayip olmasin")
-    net.run(1.5)
+    net.run(3)
     assert berk.g.NS.db.mode == b"popout" and pop.shown
     assert sum("kayip olmasin" in l for l in berk.popout_lines()) == 1
     assert not any("kayip olmasin" in l.decode() for l in berk.g.ChatFrame1.lines.values()), "ana sohbete düşmemeli"
+
+
+def _login_in_tab_mode(net, tab_id=3):
+    """setup_pair istemcisini, sekme modunda çıkış yapmış gibi yeniden girişe sokar (bağlantı 5 sn sonra kurulur)."""
+    ali, berk, _ = setup_pair(net)
+    link = berk.g.NS.db.linkString
+    old = berk
+    net.clients.remove(old)
+    for ch in net.channels.values():
+        ch["members"].discard(old)
+    new = Client(net, old.name, old.surname, old.g.CFG.guild.decode(), [r[1].decode() for r in old.g.CFG.roster.values()])
+    db = new.g.NS.db
+    db.linkString, db.mode, db.tabID, db.onboarded = link, b"tab", tab_id, True
+    db.tabName = b"GuildCircle"
+    return ali, new
+
+
+def test_tab_mode_survives_login(net):
+    """Blizzard girişte, bilgisi henüz gelmemiş pencereler için FCF_Close çağırır; bu 'sekme kapatıldı' değildir."""
+    ali, berk = _login_in_tab_mode(net)
+    berk.g.FCF_Close(berk.g.ChatFrame3)
+    assert berk.g.NS.db.mode == b"tab", "girişteki FCF_Close pencereye geçirmemeli"
+    assert berk.lua("HOOKS.FCF_Close") is None, "Blizzard sohbet koduna taint bulaştırır"
+    net.run(7)   # bağlantı kuruldu, sekme hâlâ yok
+    ali.slash("GUILDCIRCLECHAT", "erken")
+    net.run(1.5)
+    assert berk.g.NS.db.mode == b"tab"
+    berk.lua("(function() CHATNAMES[3] = 'GuildCircle' end)()")
+    net.run(2)
+    assert berk.g.NS.db.mode == b"tab" and berk.g.OPENED_WINDOWS is None
+    assert berk.g.GuildCirclePopOut is None or not berk.g.GuildCirclePopOut.shown
+    ali.slash("GUILDCIRCLECHAT", "sonra")
+    net.run(1.5)
+    lines = [l.decode() for l in berk.g.ChatFrame3.lines.values()]
+    assert sum("erken" in l for l in lines) == 1 and sum("sonra" in l for l in lines) == 1, lines
+
+
+def test_tab_mode_on_other_character(net):
+    """Ayar hesap genelinde, sohbet pencereleri karaktere özel: sekmesi olmayan karakterde sekme açılır."""
+    ali, berk = _login_in_tab_mode(net, tab_id=1)   # 1 = bu karakterde General
+    ali.slash("GUILDCIRCLECHAT", "x")
+    net.run(20)
+    assert berk.g.NS.db.mode == b"tab" and berk.g.OPENED_WINDOWS == 1 and berk.g.NS.db.tabID == 3
+    ali.slash("GUILDCIRCLECHAT", "merhaba")
+    net.run(1.5)
+    assert sum("merhaba" in l.decode() for l in berk.g.ChatFrame3.lines.values()) == 1
+    assert not any("merhaba" in l.decode() for l in berk.g.ChatFrame1.lines.values()), "General'a yazılmamalı"
+    # yeniden adlandırılan sekme bizim kalır
+    berk.lua("(function() CHATNAMES[3] = 'Ortak Oda' end)()")
+    net.run(5)
+    assert berk.g.NS.db.mode == b"tab" and berk.g.NS.db.tabID == 3
 
 
 def test_tab_names_and_user_tab(net):

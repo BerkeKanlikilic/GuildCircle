@@ -223,6 +223,8 @@ local function requestGuildRoster()
 	end
 end
 
+Roster.Request = requestGuildRoster
+
 ns.On("GUILD_ROSTER_UPDATE", function()
 	if rosterTimer then return end
 	rosterTimer = true

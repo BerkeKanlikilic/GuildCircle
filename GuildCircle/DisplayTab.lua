@@ -19,18 +19,43 @@ local function addLine(frame, e)
 	frame:AddMessage(ns.Display.Format(e), ns.Display.Color(e))
 end
 
-function Tab.GetFrame()
-	local id = ns.db.tabID
-	if usable(id) then return _G["ChatFrame" .. id] end
-	return nil
-end
-
 -- Sekme adı yalnız ASCII: sohbet sekmesi Blizzard fontuyla çizilir, Türkçe harfleri kutu gösterir.
 -- Eski sürümün açtığı "Birleşik" sekmesi de bizim sayılır ve yeni adla değiştirilir.
 local LEGACY_NAMES = { ["Birleşik"] = true, ["Ortak"] = true, ["GuildBridge"] = true }
 
 local function isOwnName(name)
 	return name == L.TAB_NAME or (name ~= nil and LEGACY_NAMES[name] == true)
+end
+
+-- Sekme bu oturumda görüldü mü. Görülmeden numarasına güvenilmez: ayar hesap genelinde, sohbet pencereleri
+-- ise karaktere özeldir; aynı numara başka karakterde başka bir sekme olabilir. O yüzden ada da bakılır.
+local seen = false
+
+local function sameTab(id)
+	if not usable(id) then return false end
+	local want, name = ns.db.tabName, (GetChatWindowInfo(id))
+	return want == nil or name == want or (isOwnName(want) and isOwnName(name))
+end
+
+function Tab.GetFrame()
+	local id = ns.db.tabID
+	if seen then return usable(id) and _G["ChatFrame" .. id] or nil end
+	if not id then return nil end
+	if sameTab(id) then return _G["ChatFrame" .. id] end
+	if ns.db.tabName then
+		for i = 1, (NUM_CHAT_WINDOWS or 10) do
+			if sameTab(i) then
+				ns.db.tabID = i
+				return _G["ChatFrame" .. i]
+			end
+		end
+	end
+	return nil
+end
+
+local function remember(id)
+	ns.db.tabID, ns.db.tabName = id, (GetChatWindowInfo(id))
+	seen = true
 end
 
 function Tab.IsOwn(frame)
@@ -44,37 +69,20 @@ function Tab.CreateOwn()
 		if usable(i) and isOwnName((GetChatWindowInfo(i))) then
 			local f = _G["ChatFrame" .. i]
 			if GetChatWindowInfo(i) ~= L.TAB_NAME and FCF_SetWindowName then FCF_SetWindowName(f, L.TAB_NAME) end
-			ns.db.tabID, ns.db.tabCreated = i, true
+			remember(i)
 			return f
 		end
 	end
 	if not FCF_OpenNewWindow then return nil end
 	local frame, idx = FCF_OpenNewWindow(L.TAB_NAME, true)
 	if not frame then return nil end
-	ns.db.tabID = idx or frame:GetID()
-	ns.db.tabCreated = true
+	remember(idx or frame:GetID())
 	ns.HistoryIterate(addLine, frame)
 	return frame
 end
 
--- Sekme modunda yazılacak pencere: seçili olan; yoksa (yalnız ilk kez) kendi sekmemiz. Döndürür: pencere | nil
-function Tab.Ensure()
-	local f = Tab.GetFrame()
-	if f then return f end
-	if not ns.db.tabCreated then return Tab.CreateOwn() end
-	return nil
-end
-
--- Sekme kapatıldı (ya da artık yok): ortak sohbet ayrı pencereye geçer. Pencere açılınca geçmişten
--- doldurulduğu için o an gelen mesaj da kaybolmaz.
-local function fallBackToPopOut()
-	if ns.db.mode ~= "tab" then return end
-	ns.Print(L.TAB_CLOSED)
-	ns.Display.SwitchTo("popout")
-end
-
 function Tab.Select(id)
-	ns.db.tabID = id
+	remember(id)
 	ns.Signal("SETTINGS_CHANGED")
 end
 
@@ -160,24 +168,87 @@ local function space(f)
 	spaced[f] = true
 end
 
+local waiting = {} -- sekme yokken gelen satırlar; sekme gelince yazılır
+
 function Tab.Add(e)
-	local f = Tab.Ensure()
-	if not f then return fallBackToPopOut() end
+	local f = Tab.GetFrame()
+	if not f then
+		waiting[#waiting + 1] = e
+		return
+	end
 	if Tab.IsOwn(f) then space(f) end
 	addLine(f, e)
 	if not e.self then alertTab(f) end
 end
 
--- Kullanıcı sekmeyi kapattığında beklemeden pencereye geç.
-hooksecurefunc("FCF_Close", function(frame, fallback)
-	local f = fallback or frame
-	if f and spaced[f] then
-		spaced[f] = nil
-		f:SetSpacing(0)
+---------------------------------------------------------------------------
+-- Sekme takibi: sekme modunda ve bağlantı varken saniyede bir bakılır. FCF_Close'a kanca TAKILMAZ: Blizzard
+-- onu girişte, bilgisi henüz gelmemiş pencereler için de çağırır (sekme kapandı sanıp pencereye geçiyorduk)
+-- ve kanca Blizzard'ın sohbet koduna taint bulaştırır.
+--  - Bu oturumda görülen sekme kaybolduysa kullanıcı kapatmıştır: ayrı pencereye geçilir (geçmişten dolar).
+--  - Hiç görülmediyse pencereler henüz yüklenmemiştir: beklenir; gelmezse bu karakterde yok demektir, açılır.
+---------------------------------------------------------------------------
+
+local WATCH_EVERY, CLOSED_AFTER, CREATE_AFTER = 1, 2, 10
+local watching = false
+local missing = 0
+
+-- Kapanan sekmelerin satır aralığını geri al (Blizzard pencereyi yeniden kullanır).
+local function releaseSpacing()
+	for f in pairs(spaced) do
+		if not usable(f:GetID()) then
+			spaced[f] = nil
+			f:SetSpacing(0)
+		end
 	end
-	if not f or f == DEFAULT_CHAT_FRAME or ns.db.mode ~= "tab" then return end
-	if f == _G["ChatFrame" .. (ns.db.tabID or 0)] then fallBackToPopOut() end
-end)
+end
+
+local function watch()
+	if ns.db.mode ~= "tab" or not ns.link then
+		watching = false
+		return
+	end
+	watching = true
+	C_Timer.After(WATCH_EVERY, watch)
+	releaseSpacing()
+	local f = Tab.GetFrame()
+	if f then
+		missing = 0
+		local first = not seen
+		remember(f:GetID()) -- yeniden adlandırılmış olabilir
+		for _, e in ipairs(waiting) do addLine(f, e) end
+		wipe(waiting)
+		if first then Tab.UpdateSwitchButton() end
+		return
+	end
+	missing = missing + 1
+	if seen then
+		if missing < CLOSED_AFTER then return end
+		ns.Print(L.TAB_CLOSED)
+	else
+		if missing < CREATE_AFTER then return end
+		if Tab.CreateOwn() then
+			missing = 0
+			wipe(waiting) -- yeni sekme geçmişten doldu
+			Tab.UpdateSwitchButton()
+			return
+		end
+		ns.Print(L.TAB_FAILED)
+	end
+	ns.Display.SwitchTo("popout")
+end
+
+local function updateWatch()
+	if ns.db.mode ~= "tab" then
+		seen, missing = false, 0
+		wipe(waiting)
+		releaseSpacing()
+	elseif ns.link and not watching then
+		watch()
+	end
+end
+ns.Listen("MODE_CHANGED", updateWatch)
+ns.Listen("LINK_CHANGED", updateWatch)
 
 function Tab.Refresh() end
 
@@ -190,6 +261,7 @@ function Tab.Replay(frame)
 end
 
 ns.Listen("HISTORY_CLEARED", function()
+	wipe(waiting)
 	local f = ns.db.mode == "tab" and Tab.GetFrame()
 	if f then Tab.Replay(f) end
 end)

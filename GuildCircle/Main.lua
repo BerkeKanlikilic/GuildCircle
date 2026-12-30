@@ -57,11 +57,19 @@ local function edges(f, r, g, b, a)
 			local line = f:CreateTexture(nil, "BORDER")
 			line:SetPoint(side[1], f, side[1], 0, 0)
 			line:SetPoint(side[2], f, side[2], 0, 0)
-			if side[3] then line:SetHeight(1) else line:SetWidth(1) end
 			lines[i] = line
 		end
 	end
-	for _, line in ipairs(lines) do line:SetColorTexture(r, g, b, a) end
+	for i, line in ipairs(lines) do
+		-- Arayüz ölçeği küçükken 1 birim bir ekran pikselinden ince kalır ve çizgi yerine göre kaybolur:
+		-- PixelUtil kalınlığı tam piksele yuvarlar (en az 1).
+		if i <= 2 then
+			if PixelUtil then PixelUtil.SetHeight(line, 1, 1) else line:SetHeight(1) end
+		else
+			if PixelUtil then PixelUtil.SetWidth(line, 1, 1) else line:SetWidth(1) end
+		end
+		line:SetColorTexture(r, g, b, a)
+	end
 end
 
 local BUTTON_STYLES = {
@@ -530,6 +538,7 @@ local function buildLinked()
 	v.share = label(v, 11, 0.60, 0.57, 0.52)
 	v.share:SetText(L.KEY_SHARE_HINT)
 	v.chat = button(v, L.OPEN_CHAT, nil, function() M.OpenChat() end, "primary")
+	v.roster = button(v, L.MEMBERS, nil, function() ns.RosterWindow.Toggle() end)
 	local half = (INNER - 6) / 2
 	v.settings = button(v, L.SETTINGS, half, function() ns.Options.Open() end)
 	v.leave = button(v, L.LEAVE_BTN, half, function() M.Show("leave") end, "danger")
@@ -575,6 +584,7 @@ local function buildLinked()
 			{ v.copyHint, textHeight(v.copyHint), gap = 4 },
 			{ v.share, textHeight(v.share) },
 			{ v.chat, BTN_H, gap = 14 },
+			{ v.roster, BTN_H, gap = 6 },
 			{ v.settings, BTN_H, gap = 6 },
 			{ v.help, 16, gap = 10 },
 		})

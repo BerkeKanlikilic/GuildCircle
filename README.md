@@ -21,6 +21,7 @@ Only players with GuildCircle installed take part, and your normal guild chat is
 - **Simple setup:** a short intro on first launch, then two buttons: create a circle or join one.
 - **One key:** copy it with one click and share it however you like.
 - **Window or tab:** a movable, resizable chat window or a "GuildCircle" tab in your chat frame. Switch with one button.
+- **See who is online:** one searchable member list for every guild in the circle (offline members too, if you like), with level, rank and zone. Open it from the GuildCircle icon on the side of the guild window.
 - **Guild colors and tags:** every guild gets a short tag such as [CS] and its own message color.
 - **Type from anywhere:** the window's input box, the GuildCircle chat tab, or `/gcc <message>`.
 - **Safe by design:** only messages from members of the guilds in your key are shown, and your ignore list is respected.
@@ -38,6 +39,7 @@ Only players with GuildCircle installed take part, and your normal guild chat is
 | `/gc` | Open the GuildCircle window |
 | `/gcc <message>` | Send a message to the circle chat |
 | `/gc chat` | Open the chat |
+| `/gc members` | Open the member list of the linked guilds |
 | `/gc settings` | Open the settings |
 | `/gc status` | Show connection details |
 
@@ -77,7 +79,7 @@ Code comments are in Turkish.
 
 ## Releases
 
-Pushing a version tag (for example `GuildCircle-v0.5.2`) lets the CurseForge packager build and upload a new file. Remember to update `## Version` in `GuildCircle.toc` first.
+Pushing a version tag (for example `GuildCircle-v0.6.0`) lets the CurseForge packager build and upload a new file. Remember to update `## Version` in `GuildCircle.toc` first.
 
 ## License
 

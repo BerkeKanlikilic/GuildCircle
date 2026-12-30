@@ -83,7 +83,7 @@ end
 local DEFAULTS = {
 	mode = "popout",          -- "popout" | "tab"
 	tabID = nil,              -- sekme modunda yazılan sohbet penceresi
-	tabCreated = false,       -- kendi "Birleşik" sekmemizi bir kez açtık mı
+	tabName = nil,            -- o pencerenin adı (numara karaktere göre değişebilir)
 	color = { r = 0.55, g = 0.85, b = 1.0 },
 	fullNames = true,         -- ad + soyad
 	popout = { w = 440, h = 220, shown = true, locked = false },
@@ -527,7 +527,9 @@ function ns.SendChat(text)
 	text = strgsub(strgsub(text or "", "%c", ""), "^%s+", "")
 	text = strgsub(text, "%s+$", "")
 	if text == "" then Print(L.EMPTY_MESSAGE); return false, "empty" end
-	if not ns.link or not ns.transport then Print(L.NOT_LINKED); return false, "link" end
+	if not ns.link then Print(L.NOT_LINKED); return false, "link" end
+	-- Girişteki ilk saniyeler: "rate" gibi davran ki yazılan metin kutuda kalsın.
+	if not ns.transport then Print(L.JOINING); return false, "rate" end
 	if not ns.myTag then Print(L.NOT_IN_LINKED_GUILD, ns.myGuild or L.NONE); return false, "guild" end
 	local now = GetTime()
 	if now - lastSend < 1 then Print(L.RATE_LIMIT); return false, "rate" end
@@ -617,6 +619,15 @@ function ns.ActivateLink()
 	ns.Signal("LINK_CHANGED", link)
 end
 
+-- Oyuna girişte, kanala bağlanmadan önce: pencereler kayıtlı sohbeti hemen tanısın ("Bağlanıyor" görünür).
+local function loadLink()
+	if not ns.db.linkString then return end
+	ns.link = ns.Link.Decode(ns.db.linkString)
+	if not ns.link then return end
+	shownLinkID = ns.db.linkString
+	ns.UpdateMyTag()
+end
+
 -- Kullanıcı yeni anahtar verdi (Link.lua çağırır). Döndürür: true | false, hata metni
 function ns.SetLinkString(str)
 	local link, err = ns.Link.Decode(str)
@@ -693,6 +704,7 @@ end)
 
 ns.On("PLAYER_LOGIN", function()
 	updateIdentity()
+	loadLink()
 	Print(L.LOADED)
 end)
 
@@ -778,6 +790,8 @@ SlashCmdList.GUILDCIRCLE = function(msg)
 		ns.Link.ShowKey()
 	elseif cmd == "leave" then
 		ns.Main.Show("leave")
+	elseif cmd == "members" or cmd == "roster" or cmd == "üyeler" or cmd == "uyeler" then
+		ns.RosterWindow.Show()
 	elseif cmd == "status" or cmd == "durum" then
 		ns.PrintStatus()
 	elseif cmd == "ayarlar" or cmd == "settings" or cmd == "config" or cmd == "options" then
