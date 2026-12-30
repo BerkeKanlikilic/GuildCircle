@@ -55,7 +55,7 @@ class Net:
 
 
 class Client:
-    def __init__(self, net, name, surname, guild, roster, realm="Realm1", class_id=1, ts=None, locale="trTR", key=None):
+    def __init__(self, net, name, surname, guild, roster, realm="Realm1", class_id=1, ts=None, locale="trTR", key=None, saved=None):
         self.net = net
         self.name, self.surname = name, surname
         self.full = f"{name} {surname}"
@@ -86,6 +86,8 @@ class Client:
         net.clients.append(self)
         if key:     # daha önce katılmış oyuncu yeniden giriyor
             g.GuildCircleDB = L.table_from({b"linkString": key, b"onboarded": True, b"schema": 2})
+        if saved:   # önceki oturumun kaydı (dump_db)
+            g.GuildCircleDB = L.eval(saved)
         g.Fire(b"ADDON_LOADED", b"GuildCircle")
         g.Fire(b"PLAYER_LOGIN")
         g.Fire(b"PLAYER_ENTERING_WORLD", True, False)
@@ -576,7 +578,9 @@ def test_members_offline(net):
     berk.g.NS.RosterWindow.Show()
     net.run(15)
     f = berk.g.GuildCircleRoster
-    assert not _sync_sent(net, b"V"), "kutu işaretlenmeden çevrimdışılar sorulmamalı"
+    asked = [i for i, (_, _, m) in enumerate(net.sent) if b"|V|" in m[:6]]
+    first = [i for i, (_, _, m) in enumerate(net.sent) if b"O|AL|" in m]
+    assert asked and first and first[0] < asked[0], "kutu işaretlenmeden de sorulmalı, ama çevrimiçilerden sonra"
     assert not any("Banu" in r[1] for r in _rows(berk))
     def tick_box(on):
         f.offline.checked = on
@@ -710,7 +714,7 @@ def test_members_no_answer(net):
     net.run(240)
     assert not any("Berk Can" in r[1] for r in _rows(ali)), "eski bilgi çevrimiçi diye kalmamalı"
     st = ali.g.GuildCircleRoster.status.text.decode()
-    assert "bilgi alınamıyor: BE" in st, st
+    assert "Son bilinen liste: BE" in st, st
     assert any("Ali Kaya" in r[1] for r in _rows(ali)), "kendi guildimiz görünmeye devam eder"
 
 
@@ -761,6 +765,87 @@ def test_chat_during_member_sync(net):
     assert done and len(list(offline.values())) == 916 - 42 - 1, len(list(offline.values()))
     assert full == 1, f"bütün liste {full} kez gönderildi"
     assert worst <= 5, worst
+
+
+def dump_db(c):
+    """Oturum kapanırken yazılan kayıt dosyası gibi: GuildCircleDB'nin Lua metni."""
+    return c.L.eval(b"""(function()
+        local function ser(v)
+            if type(v) ~= "table" then return type(v) == "string" and string.format("%q", v) or tostring(v) end
+            local t = {}
+            for k, x in pairs(v) do t[#t + 1] = "[" .. ser(k) .. "]=" .. ser(x) end
+            return "{" .. table.concat(t, ",") .. "}"
+        end
+        return ser(GuildCircleDB) end)()""")
+
+
+def test_members_saved(net):
+    """Son liste kaydedilir: girişte hemen görünür, arkada yenilenir, ayrılınca silinir."""
+    names = [f"Uye{i:03d} Soyadi" for i in range(119)]
+    ali, berk = Client(net, "Ali", "Kaya", "Alfa", roster_of("Ali Kaya", *names)), Client(net, "Berk", "Can", "Beta", BETA)
+    for i in range(1, 121):
+        _set_member(ali, i, online=i <= 10, zone="Ironforge")
+    net.run(6)
+    key = ali.L.eval(b'NS.Link.CreateFromText("Alfa=AL\\nBeta=BE")')
+    ali.L.eval(b"NS.SetLinkString")(key)
+    berk.L.eval(b"NS.SetLinkString")(key)
+    net.run(40)
+    berk.g.NS.RosterWindow.Show()
+    berk.g.NS.Members.WantOffline(True)
+    net.run(60)
+    offline = lambda c: berk2.L.eval(b'(function() local l, d = NS.Members.Offline("AL") return #l, d end)()')
+    db = dump_db(berk)
+    assert b"gizli" not in db, "notlar kaydedilmemeli"
+    def gone(c):
+        net.clients.remove(c)
+        for ch in net.channels.values():
+            ch["members"].discard(c)
+    def login(saved):
+        c = Client(net, "Berk", "Can", "Beta", BETA, saved=saved)
+        net.run(1)
+        c.g.NS.RosterWindow.Show()
+        return c, c.g.GuildCircleRoster
+    gone(berk)
+
+    # hemen yeniden giriş: kanala bağlanmadan liste görünür, bütün liste yeniden istenmez
+    mark = len(net.sent)
+    berk2, f = login(db)
+    assert f.tabs[2].text == b"AL 10/120", f.tabs[2].text
+    assert offline(berk2) == (110, True)
+    assert "Son bilinen liste, yenileniyor: AL" in f.status.text.decode(), f.status.text.decode()
+    berk2.g.NS.Members.WantOffline(True)
+    net.run(40)
+    assert not berk2.g.NS.Members.Get(b"AL").old and "Son bilinen" not in f.status.text.decode()
+    assert not _sync_sent(net, b"V", mark), "taze kayıt varken bütün liste yeniden istenmemeli"
+    gone(berk2)
+
+    # ertesi gün, Alfa'dan kimse yokken: kimse çevrimiçi görünmez, hepsi çevrimdışılarda
+    for i in range(1, 121):
+        _set_member(ali, i, online=False)
+    net.clients.remove(ali)
+    net.now += 86400
+    berk2, f = login(db)
+    assert f.tabs[2].text == b"AL ?/120", f.tabs[2].text
+    assert offline(berk2)[0] == 120
+    assert not any(b"AL" == r[0] for r in _rows(berk2) if len(r) and isinstance(r[0], bytes))
+    net.run(40)
+    assert "1 gün önce" in f.status.text.decode() and "kutuyu işaretle" in f.status.text.decode(), f.status.text.decode()
+
+    # Ali döner, bu arada biri guildden ayrılmış: yenilenince eski üye kalmaz
+    net.clients.append(ali)
+    roster = ali.g.CFG.roster
+    roster[120] = None
+    _set_member(ali, 1, online=True)
+    ali.g.Fire(b"GUILD_ROSTER_UPDATE")
+    berk2.g.NS.Members.WantOffline(True)
+    net.run(200)
+    assert f.tabs[2].text == b"AL 1/119", f.tabs[2].text
+    assert offline(berk2) == (118, True), offline(berk2)
+    assert b"Uye118" not in dump_db(berk2)
+
+    # sohbetten ayrılınca kayıt silinir
+    berk2.g.NS.LeaveLink()
+    assert berk2.g.GuildCircleDB.members is None
 
 
 def test_members_big_guild(net):

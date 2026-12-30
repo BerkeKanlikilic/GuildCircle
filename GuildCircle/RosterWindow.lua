@@ -130,7 +130,8 @@ local function drawTabs()
 	set(1, "all", L.MEMBERS_ALL)
 	for i, g in ipairs(guilds) do
 		local d = ns.Members.Get(g.tag)
-		set(i + 1, g.tag, d and format("%s %d/%d", g.tag, #d.list, d.total) or (g.tag .. " ?"))
+		set(i + 1, g.tag, not d and (g.tag .. " ?")
+			or d.gone and format("%s ?/%d", g.tag, d.total) or format("%s %d/%d", g.tag, #d.list, d.total))
 	end
 	for i = #guilds + 2, #tabs do tabs[i]:Hide() end
 	-- Guild sayısına göre sekmeler birden çok satır olabilir; altındaki her şey ona göre iner.
@@ -143,14 +144,27 @@ local function drawTabs()
 	frame:SetHeight(top + 28 + 20 + ROWS * ROW_H + 50)
 end
 
+local function age(at)
+	local m = floor(max(0, time() - at) / 60)
+	if m < 1 then return L.AGE_NOW end
+	if m < 60 then return format(L.AGE_MIN, m) end
+	if m < 1440 then return format(L.AGE_HOUR, floor(m / 60)) end
+	return format(L.AGE_DAY, floor(m / 1440))
+end
+
 local function drawStatus()
-	local waiting, none, loading
+	local waiting, none, loading, old, oldNone, hidden
 	for _, g in ipairs(ns.link.guilds) do
 		if selected == "all" or selected == g.tag then
 			local d, why = ns.Members.Get(g.tag)
 			if not d then
 				if why == "none" then none = none and (none .. ", " .. g.tag) or g.tag
 				else waiting = waiting and (waiting .. ", " .. g.tag) or g.tag end
+			elseif d.old then
+				local s = format("%s (%s)", g.tag, age(d.at))
+				if why == "none" then oldNone = oldNone and (oldNone .. ", " .. s) or s
+				else old = old and (old .. ", " .. s) or s end
+				if d.gone and not showOffline then hidden = true end
 			elseif showOffline then
 				local _, done = ns.Members.Offline(g.tag)
 				if not done then loading = loading and (loading .. ", " .. g.tag) or g.tag end
@@ -161,6 +175,10 @@ local function drawStatus()
 		frame.status:SetText("|cffffd24a" .. format(L.MEMBERS_NO_ANSWER, none) .. "|r")
 	elseif waiting then
 		frame.status:SetText("|cffffd24a" .. format(L.MEMBERS_WAITING, waiting) .. "|r")
+	elseif oldNone or old then
+		local s = oldNone and format(L.MEMBERS_OLD_NONE, oldNone) or format(L.MEMBERS_OLD, old)
+		if hidden then s = s .. " " .. L.MEMBERS_OLD_TICK end
+		frame.status:SetText("|cffffd24a" .. s .. "|r")
 	elseif loading then
 		frame.status:SetText("|cffffd24a" .. format(L.MEMBERS_LOADING, loading) .. "|r")
 	else

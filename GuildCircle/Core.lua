@@ -77,7 +77,7 @@ function ns.Signal(signal, ...)
 end
 
 ---------------------------------------------------------------------------
--- Ayarlar (SavedVariables: yalnız ayarlar ve anahtar)
+-- Ayarlar (SavedVariables: ayarlar, anahtar ve diğer guildlerin son bilinen üye listeleri: Members.lua)
 ---------------------------------------------------------------------------
 
 local DEFAULTS = {
@@ -626,6 +626,7 @@ local function loadLink()
 	if not ns.link then return end
 	shownLinkID = ns.db.linkString
 	ns.UpdateMyTag()
+	ns.Members.LoadSaved()
 end
 
 -- Kullanıcı yeni anahtar verdi (Link.lua çağırır). Döndürür: true | false, hata metni

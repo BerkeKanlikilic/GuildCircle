@@ -103,6 +103,13 @@ local EN = {
 	MEMBERS_WAITING = "Waiting for the member list: %s",
 	MEMBERS_NO_ANSWER = "No info right now: %s. Someone from that guild has to be online with an up-to-date GuildCircle.",
 	MEMBERS_EMPTY = "Nobody to show.",
+	MEMBERS_OLD = "Last known list, updating: %s.",
+	MEMBERS_OLD_NONE = "Last known list: %s. It updates when someone from that guild is online with GuildCircle.",
+	MEMBERS_OLD_TICK = "Tick the box to see it.",
+	AGE_NOW = "just now",
+	AGE_MIN = "%d min ago",
+	AGE_HOUR = "%d h ago",
+	AGE_DAY = "%d d ago",
 
 	-- Status
 	STATUS_HEADER = "Status",
@@ -252,6 +259,13 @@ local TR = {
 	MEMBERS_WAITING = "Üye listesi bekleniyor: %s",
 	MEMBERS_NO_ANSWER = "Şu an bilgi alınamıyor: %s. O guildden güncel GuildCircle kullanan biri çevrimiçi olmalı.",
 	MEMBERS_EMPTY = "Gösterilecek kimse yok.",
+	MEMBERS_OLD = "Son bilinen liste, yenileniyor: %s.",
+	MEMBERS_OLD_NONE = "Son bilinen liste: %s. O guildden GuildCircle kullanan biri çevrimiçi olunca yenilenir.",
+	MEMBERS_OLD_TICK = "Görmek için kutuyu işaretle.",
+	AGE_NOW = "az önce",
+	AGE_MIN = "%d dk önce",
+	AGE_HOUR = "%d saat önce",
+	AGE_DAY = "%d gün önce",
 
 	-- Durum
 	STATUS_HEADER = "Durum",

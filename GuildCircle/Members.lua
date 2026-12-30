@@ -7,19 +7,23 @@
 --   A|<etiket>               ben cevaplıyorum (aynı guildden diğerleri susar)
 --   O|<etiket>|<toplam üye>|<rütbe;rütbe;...>|<bölge;bölge;...>|<kayıt,kayıt,...>
 --        kayıt = tam ad:seviye:sınıf no:rütbe no:bölge no   (rütbe ve bölge no listelerdeki sıra; 0 = yok)
--- "Çevrimdışı üyeleri de göster" işaretliyken bütün üyeler ayrıca sorulur. Liste uzun olduğu için parça parça
+-- Çevrimiçi listesi gelince bütün üyeler de arkada sorulur (kutu işaretli olmasa da: işaretlenince hazır
+-- olsunlar). Liste uzun olduğu için saatte en çok bir kez istenir, parça parça
 -- ve kuyruk boşaldıkça gönderilir; araya giren çevrimiçi listesi beklemez, isimler geldikçe görünür:
 --   V|<etiket,...>           bu guildlerin bütün üyeleri kim?
 --   B|<etiket>               ben cevaplıyorum
 --   F|<etiket>|<parça>|<parça sayısı>|<rütbe;rütbe;...>|<kayıt,kayıt,...>
 --        kayıt = tam ad + seviye (2 hane) + sınıf no (36 tabanında 1 hane) + rütbe no (36 tabanında 1 hane)
--- Üye ve officer notları paylaşılmaz. Hiçbir şey kaydedilmez, yalnız bellekte tutulur.
+-- Üye ve officer notları paylaşılmaz.
+--
+-- Diğer guildlerden gelen son listeler geldikleri biçimde kaydedilir (ns.db.members); girişte hemen gösterilir,
+-- pencere açıkken arkada yenilenir. Yalnız bağlı olunan sohbetin listeleri tutulur, sohbetten ayrılınca silinir.
 local _, ns = ...
 
 local pairs, ipairs, tonumber = pairs, ipairs, tonumber
 local strmatch, strgmatch, strgsub, format = string.match, string.gmatch, string.gsub, string.format
 local tconcat, wipe = table.concat, wipe
-local GetTime, C_Timer = GetTime, C_Timer
+local GetTime, C_Timer, time = GetTime, C_Timer, time
 
 local Members = {}
 ns.Members = Members
@@ -35,17 +39,20 @@ local COLLECT_DELAY = 2     -- cevaptan önce oyundan taze liste gelsin
 local OWN_REFRESH = 15
 local MAX_ENTRIES = 1000
 
-local FULL_REFRESH = 900    -- bütün üyeler listesi bu kadar eskiyince yeniden sorulur
+local ONLINE_TRUST = 900    -- kayıtlı listedekiler bu süreden sonra çevrimiçi sayılmaz, çevrimdışılarda görünür
+
+local FULL_REFRESH = 3600   -- bütün üyeler listesi bu kadar eskiyince yeniden sorulur
 local FULL_ASK_GAP = 40     -- son sorudan ya da son parçadan bu kadar sonra yeniden sorulabilir
 local FULL_ANSWER_GAP = 120
 local FULL_PART = 50        -- bir parçadaki üye sayısı
 local FULL_QUEUE = 3        -- kuyrukta bundan az mesaj kalınca sıradaki parça gönderilir
 
 local data = {}             -- [etiket] = { list = {...}, total = n, time = t }
+local last = {}             -- [etiket] = { list = {...}, total = n, at = saat }: son bilinen çevrimiçi listesi
 local lastAsk, askingSince = {}, {}
 local lastAnswer, answerToken = -1000, nil
 local answerVia, answerMark -- son cevabın gittiği taşıma ve kuyruktaki yeri
-local full = {}             -- [etiket] = { members = {ad = üye}, got = n, parts = n, time = tamamlanma zamanı }
+local full = {}             -- [etiket] = { members = {ad = üye}, time = tamamlanma zamanı, new/raw/last/from = gelmekte olan liste }
 local lastFullAsk = {}
 local lastFullAnswer, fullToken = -1000, nil
 local fullVia               -- bütün üyeler listesi şu an bu taşımadan gönderiliyor
@@ -298,11 +305,25 @@ local function split(text)
 	return t
 end
 
-ns.handlers.O = function(body, _, key)
+-- Kayıt yeri: yalnız şu anki sohbetin listeleri. Test modunda kayıt yok.
+local function savedFor(tag)
+	if ns.testMode or not ns.db.linkString then return nil end
+	local m = ns.db.members
+	if type(m) ~= "table" or m.link ~= ns.db.linkString or type(m.guilds) ~= "table" then
+		m = { link = ns.db.linkString, guilds = {} }
+		ns.db.members = m
+	end
+	local s = m.guilds[tag]
+	if type(s) ~= "table" then
+		s = {}
+		m.guilds[tag] = s
+	end
+	return s
+end
+
+local function parseOnline(body)
 	local tag, total, ranks, zones, records = strmatch(body, "^O|([^|]*)|(%d+)|([^|]*)|([^|]*)|([^|]*)$")
-	local link = ns.link
-	if not tag or not link or not link.byTag[tag] or tag == ns.myTag then return end
-	if ns.Roster.IsMember(tag, key) == false then return end
+	if not tag then return nil end
 	ranks, zones = split(ranks), split(zones)
 	local list = {}
 	for name, level, class, rank, zone in strgmatch(records, "([^,:]+):(%d+):(%d+):(%d+):(%d+)") do
@@ -314,44 +335,112 @@ ns.handlers.O = function(body, _, key)
 				rank = ranks[rank] or "", rankIndex = rank, zone = zones[zone] or "", tag = tag }
 		end
 	end
-	data[tag] = { list = list, total = tonumber(total), time = GetTime() }
+	return tag, list, tonumber(total)
+end
+
+ns.handlers.O = function(body, _, key)
+	local tag, link = strmatch(body, "^O|([^|]*)|"), ns.link
+	if not tag or not link or not link.byTag[tag] or tag == ns.myTag then return end
+	if ns.Roster.IsMember(tag, key) == false then return end
+	local _, list, total = parseOnline(body)
+	if not list then return end
+	data[tag] = { list = list, total = total, time = GetTime() }
+	last[tag] = { list = list, total = total, at = time() }
+	local s = savedFor(tag)
+	if s then s.online, s.onlineAt = body, time() end
 	askingSince[tag], lastAsk[tag] = nil, nil
 	ns.Signal("MEMBERS_CHANGED", tag)
 end
 
-ns.handlers.F = function(body, _, key)
+-- Bir parçadaki üyeleri okur ve her biri için fn(anahtar, üye) çağırır. Döndürür: parça, parça sayısı
+local function parseFull(body, fn)
 	local tag, part, parts, ranks, records = strmatch(body, "^F|([^|]*)|(%d+)|(%d+)|([^|]*)|([^|]*)$")
-	local link = ns.link
-	if not tag or not link or not link.byTag[tag] or tag == ns.myTag then return end
-	if ns.Roster.IsMember(tag, key) == false then return end
-	part, parts, ranks = tonumber(part), tonumber(parts), split(ranks)
-	local f = full[tag]
-	if not f then
-		f = { members = {}, got = 0 }
-		full[tag] = f
-	end
-	-- Parçalar eldeki listenin üzerine yazılır; yenilenirken pencere boşalmaz.
+	if not tag then return nil end
+	ranks = split(ranks)
 	for rec in strgmatch(records, "[^,]+") do
 		local name, level, class, rank = strmatch(rec, "^(.-)(%d%d)(%w)(%w)$")
 		local k, shown = ns.NormalizeName(name)
 		if k and ns.Roster.IsMember(tag, k) ~= false then
 			rank = tonumber(rank, 36)
-			f.members[k] = { key = k, full = shown, level = tonumber(level), class = tonumber(class, 36),
-				rank = ranks[rank] or "", rankIndex = rank, zone = "", tag = tag, offline = true }
+			fn(k, { key = k, full = shown, level = tonumber(level), class = tonumber(class, 36),
+				rank = ranks[rank] or "", rankIndex = rank, zone = "", tag = tag, offline = true })
 		end
 	end
-	f.got, f.parts = part, parts
+	return tonumber(part), tonumber(parts)
+end
+
+ns.handlers.F = function(body, _, key)
+	local tag, link = strmatch(body, "^F|([^|]*)|"), ns.link
+	if not tag or not link or not link.byTag[tag] or tag == ns.myTag then return end
+	if ns.Roster.IsMember(tag, key) == false then return end
+	local f = full[tag]
+	if not f then
+		f = { members = {} }
+		full[tag] = f
+	end
+	-- Parçalar eldeki listenin üzerine yazılır; yenilenirken pencere boşalmaz.
+	local got = {}
+	local part, parts = parseFull(body, function(k, m) f.members[k], got[k] = m, m end)
+	if not part then return end
+	-- Baştan sona eksiksiz gelen liste eskisinin yerine geçer: guildden ayrılanlar kalmaz.
+	if part == 1 then
+		f.new, f.raw, f.last, f.from = {}, {}, 0, key
+	end
+	if f.new and f.from == key and part == f.last + 1 then
+		f.last = part
+		f.raw[part] = body
+		for k, m in pairs(got) do f.new[k] = m end
+	else
+		f.new, f.raw = nil, nil
+	end
 	lastFullAsk[tag] = GetTime()
-	if part == parts then f.time = GetTime() end
+	if part == parts then
+		if f.new then
+			f.members, f.time = f.new, GetTime()
+			local s = savedFor(tag)
+			if s then s.full, s.fullAt = f.raw, time() end
+		end
+		f.new, f.raw = nil, nil
+	end
 	ns.Signal("MEMBERS_CHANGED", tag)
+end
+
+-- Kayıtlı listeleri belleğe alır (girişte ve sohbete bağlanınca).
+function Members.LoadSaved()
+	local m = ns.db.members
+	if type(m) ~= "table" then return end
+	if ns.testMode or not ns.link then return end
+	if m.link ~= ns.db.linkString or type(m.guilds) ~= "table" then
+		ns.db.members = nil
+		return
+	end
+	local now = time()
+	for tag, s in pairs(m.guilds) do
+		if ns.link.byTag[tag] and type(s) == "table" then
+			if type(s.online) == "string" and type(s.onlineAt) == "number" then
+				local _, list, total = parseOnline(s.online)
+				if list then last[tag] = { list = list, total = total, at = s.onlineAt } end
+			end
+			if type(s.full) == "table" and type(s.fullAt) == "number" then
+				local members = {}
+				for _, body in ipairs(s.full) do
+					if type(body) == "string" then parseFull(body, function(k, v) members[k] = v end) end
+				end
+				if next(members) then
+					full[tag] = { members = members, time = GetTime() - math.max(0, now - s.fullAt) }
+				end
+			end
+		end
+	end
 end
 
 local function pollFull(now)
 	local ask
 	for _, g in ipairs(ns.link.guilds) do
 		local tag = g.tag
-		local f = full[tag]
-		if tag ~= ns.myTag and (not f or not f.time or now - f.time >= FULL_REFRESH)
+		local f, d = full[tag], data[tag]
+		-- Önce çevrimiçiler: onlar gelmeden (o guildden cevap veren yokken) uzun liste istenmez.
+		if tag ~= ns.myTag and d and now - d.time < EXPIRE_AFTER and (not f or not f.time or now - f.time >= FULL_REFRESH)
 			and now - (lastFullAsk[tag] or -1000) >= FULL_ASK_GAP then
 			lastFullAsk[tag] = now
 			ask = ask and (ask .. "," .. tag) or tag
@@ -380,7 +469,7 @@ local function poll()
 			end
 		end
 		if ask then ns.SendBody(ns.PREFIX_SYNC, "W|" .. ask) end
-		if wantFull then pollFull(now) end
+		pollFull(now)
 	end
 	-- Süresi dolan bilgi ve "bilgi alınamıyor" yazısı da güncellensin.
 	ns.Signal("MEMBERS_CHANGED")
@@ -390,12 +479,22 @@ end
 -- Dışarıya açık
 ---------------------------------------------------------------------------
 
--- Döndürür: { list, total, time } | nil, "waiting" ya da "none"
+-- Taze bilgi yoksa son bilinen liste. Uzun süre geçtiyse ya da soruya cevap gelmediyse kimse çevrimiçi
+-- sayılmaz (list boş kalır, son görülenler gone'da).
+local function lastKnown(tag, why)
+	local l = tag ~= ns.myTag and not ns.testMode and last[tag]
+	if not l then return nil end
+	local trusted = why == "waiting" and time() - l.at <= ONLINE_TRUST
+	return { list = trusted and l.list or {}, gone = not trusted and l.list or nil, total = l.total, at = l.at, old = true }
+end
+
+-- Döndürür: { list, total, time } | son bilinen { list, total, at, old = true } ya da nil, "waiting" ya da "none"
 function Members.Get(tag)
 	local d = data[tag]
 	if d and (tag == ns.myTag or ns.testMode or GetTime() - d.time < EXPIRE_AFTER) then return d end
 	local since = askingSince[tag]
-	return nil, (since and GetTime() - since >= NO_ANSWER_AFTER) and "none" or "waiting"
+	local why = (since and GetTime() - since >= NO_ANSWER_AFTER) and "none" or "waiting"
+	return lastKnown(tag, why), why
 end
 
 local running = false
@@ -414,13 +513,23 @@ function Members.Offline(tag)
 	if not d then return {}, false end
 	if tag == ns.myTag then return d.offline or {}, true end
 	local f = full[tag]
-	if not f then return {}, ns.testMode end
-	local online, list = {}, {}
-	for _, m in ipairs(d.list) do online[m.key] = true end
-	for k, m in pairs(f.members) do
-		if not online[k] and ns.Roster.IsMember(tag, k) ~= false then list[#list + 1] = m end
+	if not f and not d.gone then return {}, ns.testMode end
+	local skip, list = {}, {}
+	for _, m in ipairs(d.list) do skip[m.key] = true end
+	for k, m in pairs(f and f.members or {}) do
+		if not skip[k] and ns.Roster.IsMember(tag, k) ~= false then
+			list[#list + 1] = m
+			skip[k] = true
+		end
 	end
-	return list, f.time ~= nil
+	-- Son görülen çevrimiçiler: bütün liste hiç gelmediyse onlar da görünsün.
+	for _, m in ipairs(d.gone or {}) do
+		if not skip[m.key] and ns.Roster.IsMember(tag, m.key) ~= false then
+			list[#list + 1] = { key = m.key, full = m.full, level = m.level, class = m.class, rank = m.rank,
+				rankIndex = m.rankIndex, zone = "", tag = tag, offline = true }
+		end
+	end
+	return list, f ~= nil and f.time ~= nil
 end
 
 -- Pencerede "Çevrimdışı üyeleri de göster" işaretlendi / kaldırıldı.
@@ -450,7 +559,8 @@ end)
 ns.Listen("LINK_CHANGED", function(link)
 	wipe(data); wipe(lastAsk); wipe(askingSince)
 	lastAnswer, answerToken = -1000, nil
-	wipe(full); wipe(lastFullAsk)
+	wipe(full); wipe(lastFullAsk); wipe(last)
+	if link then Members.LoadSaved() else ns.db.members = nil end
 	lastFullAnswer, fullToken = -1000, nil
 	if link and link.isTest then
 		local list = {}
