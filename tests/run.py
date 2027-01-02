@@ -767,6 +767,64 @@ def test_chat_during_member_sync(net):
     assert worst <= 5, worst
 
 
+def test_members_addon_mark(net):
+    """Addonu kullananlar işaretlenir: önce girmiş sessizler ve çevrimdışılar da zamanla öğrenilir."""
+    alfa = roster_of("Ali Kaya", "Ayse Demir", "Ahmet Yilmaz", "Veli Tas")
+    ali, berk = Client(net, "Ali", "Kaya", "Alfa", alfa), Client(net, "Berk", "Can", "Beta", BETA)
+    net.run(6)
+    key = ali.L.eval(b'NS.Link.CreateFromText("Alfa=AL\\nBeta=BE")')
+    for c in (ali, berk):
+        c.L.eval(b"NS.SetLinkString")(key)
+    net.run(5)
+    ahmet = Client(net, "Ahmet", "Yilmaz", "Alfa", alfa, key=key)
+    net.run(30)
+    # Ahmet çıkar; Banu ve Ayse ondan sonra gelir
+    net.clients.remove(ahmet)
+    for ch in net.channels.values():
+        ch["members"].discard(ahmet)
+    for c in (ali, berk):
+        _set_member(ali, 3, online=False)
+    banu = Client(net, "Banu", "Er", "Beta", BETA, key=key)
+    ayse = Client(net, "Ayse", "Demir", "Alfa", alfa, key=key)
+    for c in (ali, ayse):
+        _set_member(c, 3, online=False)
+        c.g.Fire(b"GUILD_ROSTER_UPDATE")
+    net.run(40)
+    mark = len(net.sent)
+    net.run(60)
+    assert not _sync_sent(net, b"U", mark), "pencere kapalıyken mesaj gitmemeli"
+    banu.g.NS.RosterWindow.Show()
+    banu.g.GuildCircleRoster.offline.checked = True
+    click(banu.g.GuildCircleRoster.offline)
+    net.run(40)
+    def marks(c):
+        return {r.member.key.decode(): bool(r.mark.shown) for r in c.g.GuildCircleRoster.rows.values() if r.shown and r.member}
+    assert marks(banu) == {"Ali": True, "Ayse": True, "Ahmet": True, "Veli": False, "Berk": True, "Banu": True}, marks(banu)
+    assert banu.g.GuildCircleRoster.status.text == b"", "her şey yolundayken alt satır boş"
+    ayse.g.NS.RosterWindow.Show()
+    assert ayse.g.NS.Members.HasAddon(b"AL", b"Ahmet") and not ayse.g.NS.Members.HasAddon(b"AL", b"Veli")
+    sent = _sync_sent(net, b"U", mark)
+    assert len(sent) <= 8, sent
+    # yarım saatten sık sorulmaz
+    net.run(30)
+    mark = len(net.sent)
+    net.run(600)
+    assert not _sync_sent(net, b"U", mark)
+    # üye olmayan biri kimseyi işaretleyemez; listede olmayan ad kaydedilmez
+    banu.g.NS.OnPayload(b"GCircleS", b"v1|U|AL|+|Veli", b"Hirsiz Kisi")
+    banu.g.NS.OnPayload(b"GCircleS", b"v1|U|AL|+|Hirsiz", b"Ali Kaya")
+    assert not banu.g.NS.Members.HasAddon(b"AL", b"Veli") and not banu.g.NS.Members.HasAddon(b"AL", b"Hirsiz")
+    # kayıt kalıcı; uzun süre görülmeyen düşer
+    db = dump_db(banu)
+    net.clients.remove(banu)
+    for ch in net.channels.values():
+        ch["members"].discard(banu)
+    again = Client(net, "Banu", "Er", "Beta", BETA, saved=db)
+    assert again.g.NS.Members.HasAddon(b"AL", b"Ahmet")
+    net.now += 31 * 86400
+    assert not again.g.NS.Members.HasAddon(b"AL", b"Ahmet")
+
+
 def dump_db(c):
     """Oturum kapanırken yazılan kayıt dosyası gibi: GuildCircleDB'nin Lua metni."""
     return c.L.eval(b"""(function()

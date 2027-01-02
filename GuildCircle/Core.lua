@@ -494,6 +494,7 @@ ns.handlers.M = function(body, sender, key, full)
 		if not replaying then queuePending(tag, body, sender) end
 		return
 	end
+	ns.Members.SawUser(tag, key)
 	if ns.IsIgnored(key) then return end
 	if ns.SeenBefore(key .. ":" .. id) then return end
 	local role = strmatch(id, "%+([LO])$")

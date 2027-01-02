@@ -266,6 +266,7 @@ ns.handlers.H = function(body, _, key)
 	if tag == ns.myTag then
 		if Roster.IsMember(tag, key) == false then return end
 		addonUsers[key] = true
+		ns.Members.SawUser(tag, key)
 		ownOnline[key] = true
 		ns.lastPublisher = Roster.Publisher()
 		-- Yanlışlıkla yayıncı olduğunu sanan yeni gelene asıl yayıncının biz olduğumuzu bildir.
@@ -276,7 +277,10 @@ ns.handlers.H = function(body, _, key)
 				sendHello()
 			end
 		end
-	elseif hash ~= "" then
+		return
+	end
+	ns.Members.SawUser(tag, key)
+	if hash ~= "" then
 		local r = rosters[tag]
 		if not r or r.hash ~= hash then requestRoster(tag, hash) end
 	end

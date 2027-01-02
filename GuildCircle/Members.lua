@@ -14,6 +14,10 @@
 --   B|<etiket>               ben cevaplıyorum
 --   F|<etiket>|<parça>|<parça sayısı>|<rütbe;rütbe;...>|<kayıt,kayıt,...>
 --        kayıt = tam ad + seviye (2 hane) + sınıf no (36 tabanında 1 hane) + rütbe no (36 tabanında 1 hane)
+-- Addonu kimler kullanıyor (satırdaki küçük işaret): selamını ya da sohbet mesajını duyduğumuz herkes kaydedilir.
+-- Duymadıklarımız için pencere açıkken arada bir bildiklerimiz söylenir, o guildden olanlar eksikleri tamamlar:
+--   U|<etiket>|?|<ad,ad,...>  bunları biliyorum, eksik var mı?
+--   U|<etiket>|+|<ad,ad,...>  bunlar da kullanıyor (listede olmayan, önce kendini söyler)
 -- Üye ve officer notları paylaşılmaz.
 --
 -- Diğer guildlerden gelen son listeler geldikleri biçimde kaydedilir (ns.db.members); girişte hemen gösterilir,
@@ -47,6 +51,10 @@ local FULL_ANSWER_GAP = 120
 local FULL_PART = 50        -- bir parçadaki üye sayısı
 local FULL_QUEUE = 3        -- kuyrukta bundan az mesaj kalınca sıradaki parça gönderilir
 
+local USER_KEEP = 30 * 86400    -- bu kadar süredir addonla görülmeyen kişi artık işaretlenmez
+local USER_ASK_GAP = 1800
+local USER_MAX = 400
+
 local data = {}             -- [etiket] = { list = {...}, total = n, time = t }
 local last = {}             -- [etiket] = { list = {...}, total = n, at = saat }: son bilinen çevrimiçi listesi
 local lastAsk, askingSince = {}, {}
@@ -58,6 +66,8 @@ local lastFullAnswer, fullToken = -1000, nil
 local fullVia               -- bütün üyeler listesi şu an bu taşımadan gönderiliyor
 local wantFull = false
 local watching = false
+local lastUserAsk = {}
+local userHeard             -- bekleyen "+" cevabımız varken: başkalarının söylediği adlar
 local lastOwnRefresh = -1000
 
 ---------------------------------------------------------------------------
@@ -321,6 +331,99 @@ local function savedFor(tag)
 	return s
 end
 
+---------------------------------------------------------------------------
+-- Addonu kullananlar. Kayıt: seen = kendimiz duyduk, told = o guildden biri söyledi ([ad] = saat).
+-- Başkasına yalnız kendi duyduklarımız eklenir; yoksa addonu silen biri söylene söylene hep listede kalırdı.
+---------------------------------------------------------------------------
+
+local function userTable(s, field)
+	if type(s[field]) ~= "table" then s[field] = {} end
+	return s[field]
+end
+
+local function fresh(t, key)
+	local at = type(t) == "table" and t[key]
+	return type(at) == "number" and time() - at < USER_KEEP
+end
+
+function Members.HasAddon(tag, key)
+	if tag == ns.myTag and key == ns.myKey then return true end
+	local s = savedFor(tag)
+	return s ~= nil and (fresh(s.seen, key) or fresh(s.told, key))
+end
+
+local function noteUser(tag, key, field)
+	if ns.Roster.IsMember(tag, key) == false then return end
+	local s = savedFor(tag)
+	if not s then return end
+	local known = Members.HasAddon(tag, key)
+	userTable(s, field)[key] = time()
+	return not known
+end
+
+-- Bu kişiden addon mesajı geldi.
+function Members.SawUser(tag, key)
+	if noteUser(tag, key, "seen") then ns.Signal("MEMBERS_CHANGED", tag) end
+end
+
+local function sendUsers(tag, kind, skip)
+	local s = savedFor(tag)
+	if not s or not canSend() then return end
+	local names, used = {}, {}
+	local function put(k)
+		if used[k] or (skip and skip[k]) or #names >= USER_MAX or ns.Roster.IsMember(tag, k) == false then return end
+		used[k] = true
+		names[#names + 1] = k
+	end
+	if tag == ns.myTag then put(ns.myKey) end
+	for k in pairs(userTable(s, "seen")) do if fresh(s.seen, k) then put(k) end end
+	if kind == "?" then
+		for k in pairs(userTable(s, "told")) do if fresh(s.told, k) then put(k) end end
+	elseif #names == 0 then
+		return
+	end
+	ns.SendBody(ns.PREFIX_SYNC, format("U|%s|%s|%s", tag, kind, tconcat(names, ",")))
+end
+
+ns.handlers.U = function(body, _, key)
+	local tag, kind, names = strmatch(body, "^U|([^|]*)|([?+])|([^|]*)$")
+	if not tag or not ns.link or not ns.link.byTag[tag] or key == ns.myKey then return end
+	local listed, changed = {}, false
+	local trusted = ns.Roster.IsMember(tag, key) ~= false
+	for k in strgmatch(names, "[^,]+") do
+		listed[k] = true
+		if trusted and k ~= key and noteUser(tag, k, "told") then changed = true end
+	end
+	if trusted and listed[key] and noteUser(tag, key, "seen") then changed = true end
+	if changed then ns.Signal("MEMBERS_CHANGED", tag) end
+	if tag ~= ns.myTag then return end
+	if kind == "+" then
+		if userHeard then for k in pairs(listed) do userHeard[k] = true end end
+	elseif userHeard then
+		-- Cevap beklerken ikinci soru: ikisinden birinde eksik olan söylenir.
+		for k in pairs(userHeard) do if not listed[k] then userHeard[k] = nil end end
+	else
+		userHeard = listed
+		-- Herkes aynı anda konuşmasın; bu arada başkasının söylediği tekrarlanmaz.
+		C_Timer.After(1 + math.random() * 8, function()
+			local heard = userHeard
+			userHeard = nil
+			if heard and ns.myTag == tag then sendUsers(tag, "+", heard) end
+		end)
+	end
+end
+
+local function pollUsers(now)
+	for _, g in ipairs(ns.link.guilds) do
+		local tag = g.tag
+		-- data: o guildden cevap veren biri var (kendi guildimizde hep dolu).
+		if data[tag] and now - (lastUserAsk[tag] or -USER_ASK_GAP) >= USER_ASK_GAP then
+			lastUserAsk[tag] = now
+			sendUsers(tag, "?")
+		end
+	end
+end
+
 local function parseOnline(body)
 	local tag, total, ranks, zones, records = strmatch(body, "^O|([^|]*)|(%d+)|([^|]*)|([^|]*)|([^|]*)$")
 	if not tag then return nil end
@@ -417,6 +520,10 @@ function Members.LoadSaved()
 	local now = time()
 	for tag, s in pairs(m.guilds) do
 		if ns.link.byTag[tag] and type(s) == "table" then
+			for _, field in ipairs({ "seen", "told" }) do
+				local t = userTable(s, field)
+				for k in pairs(t) do if not fresh(t, k) then t[k] = nil end end
+			end
 			if type(s.online) == "string" and type(s.onlineAt) == "number" then
 				local _, list, total = parseOnline(s.online)
 				if list then last[tag] = { list = list, total = total, at = s.onlineAt } end
@@ -470,6 +577,7 @@ local function poll()
 		end
 		if ask then ns.SendBody(ns.PREFIX_SYNC, "W|" .. ask) end
 		pollFull(now)
+		pollUsers(now)
 	end
 	-- Süresi dolan bilgi ve "bilgi alınamıyor" yazısı da güncellensin.
 	ns.Signal("MEMBERS_CHANGED")
@@ -559,7 +667,8 @@ end)
 ns.Listen("LINK_CHANGED", function(link)
 	wipe(data); wipe(lastAsk); wipe(askingSince)
 	lastAnswer, answerToken = -1000, nil
-	wipe(full); wipe(lastFullAsk); wipe(last)
+	wipe(full); wipe(lastFullAsk); wipe(last); wipe(lastUserAsk)
+	userHeard = nil
 	if link then Members.LoadSaved() else ns.db.members = nil end
 	lastFullAnswer, fullToken = -1000, nil
 	if link and link.isTest then

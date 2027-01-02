@@ -22,6 +22,10 @@ local COLUMNS = {
 	{ key = "zone", label = "COL_ZONE", x = 426, w = 136 },
 }
 
+-- Addonu kullananların satırındaki küçük simge, isim sütununun sağ ucunda.
+local ICON = "Interface\\AddOns\\GuildCircle\\Media\\icon"
+local MARK = 11
+
 local frame
 local selected = "all"          -- "all" ya da guild etiketi
 local sortKey, sortDesc = "full", false
@@ -85,6 +89,9 @@ local function drawRows()
 			cells[3]:SetText(m.level > 0 and m.level or "")
 			cells[4]:SetText(m.rank)
 			cells[5]:SetText(m.offline and L.OFFLINE or m.zone)
+			row.mark:SetShown(ns.Members.HasAddon(m.tag, m.key))
+			row.mark:SetDesaturated(m.offline or false)
+			row.mark:SetAlpha(m.offline and 0.35 or 0.65)
 			local c = m.offline and 0.5 or 0.85
 			for n = 3, 5 do cells[n]:SetTextColor(c, c, c) end
 			row:Show()
@@ -182,7 +189,7 @@ local function drawStatus()
 	elseif loading then
 		frame.status:SetText("|cffffd24a" .. format(L.MEMBERS_LOADING, loading) .. "|r")
 	else
-		frame.status:SetText(L.MEMBERS_HINT)
+		frame.status:SetText("")
 	end
 end
 
@@ -390,10 +397,14 @@ local function create()
 		for n, c in ipairs(COLUMNS) do
 			local fs = text(row, 12, 0.85, 0.85, 0.85)
 			fs:SetPoint("LEFT", c.x, 0)
-			fs:SetWidth(c.w)
+			fs:SetWidth(c.key == "full" and c.w - MARK - 4 or c.w)
 			fs:SetWordWrap(false)
 			row.cells[n] = fs
 		end
+		row.mark = row:CreateTexture(nil, "ARTWORK")
+		row.mark:SetSize(MARK, MARK)
+		row.mark:SetPoint("LEFT", COLUMNS[2].x + COLUMNS[2].w - MARK, 0)
+		row.mark:SetTexture(ICON)
 		row:SetScript("OnClick", whisper)
 		f.rows[i] = row
 	end
@@ -485,7 +496,7 @@ local function createGuildTab()
 	back:SetSize(64, 64)
 	back:SetPoint("TOPLEFT", -3, 11)
 	local icon = b:CreateTexture(nil, "ARTWORK")
-	icon:SetTexture("Interface\\AddOns\\GuildCircle\\Media\\icon")
+	icon:SetTexture(ICON)
 	icon:SetSize(30, 30)
 	icon:SetPoint("CENTER")
 	b.check = b:CreateTexture(nil, "OVERLAY")
