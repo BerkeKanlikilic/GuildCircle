@@ -223,7 +223,12 @@ FCF_OpenNewWindow = function(name)
 end
 
 ELLESMERE = false
-C_AddOns = { IsAddOnLoaded = function(n) return ELLESMERE and n == "EllesmereUIChat" end }
+C_AddOns = {
+	IsAddOnLoaded = function(n) return ELLESMERE and n == "EllesmereUIChat" end,
+	GetAddOnMetadata = function(n, field)
+		if n == "GuildCircle" then return ({ Version = "1.2.3", Author = "RuiDev (Rui Drui)" })[field] end
+	end,
+}
 for i = 1, NUM_CHAT_WINDOWS do _G["ChatFrame" .. i .. "Tab"] = newObj() end
 
 FILTERS = {}

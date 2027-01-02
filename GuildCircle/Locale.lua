@@ -150,6 +150,7 @@ local EN = {
 	OPT_SHOW_WINDOW = "Show/hide window",
 	OPT_MINIMAP = "Show the minimap button",
 	OPT_LANGUAGE = "Language",
+	OPT_CREDIT = "GuildCircle %s, made by |cffffd100%s|r",
 	CONFIRM_LEAVE = "If you leave the circle, you won't see or send its messages anymore. You'll need the key to join again; you may want to copy it first.",
 
 	HELP = {
@@ -303,6 +304,7 @@ local TR = {
 	OPT_SHOW_WINDOW = "Pencereyi aç/kapat",
 	OPT_MINIMAP = "Minimap düğmesini göster",
 	OPT_LANGUAGE = "Dil",
+	OPT_CREDIT = "GuildCircle %s, yapımcı: |cffffd100%s|r",
 	CONFIRM_LEAVE = "Ortak sohbetten ayrılırsan mesajları artık görmez ve yazamazsın. Tekrar katılmak için anahtar gerekir; ayrılmadan önce kopyalamak isteyebilirsin.",
 
 	HELP = {

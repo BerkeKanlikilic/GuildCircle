@@ -1523,6 +1523,7 @@ def test_language(net):
     panel_open = en.lua("(function() for _, f in ipairs(FRAMES) do if f.scripts.OnShow and f.name == 'GuildCircle' then f.shown = false; f:Show(); return true end end end)()")
     assert panel_open
     w = en.lua("NS.Options._w")
+    assert w.credit.text == b"GuildCircle 1.2.3, made by |cffffd100RuiDev (Rui Drui)|r", w.credit.text
     assert w.langEN.checked and not w.langTR.checked and not w.langReload.shown
     w.langTR.checked = True
     w.langTR.scripts.OnClick(w.langTR)

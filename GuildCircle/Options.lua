@@ -1,5 +1,5 @@
 -- Options: Settings API (canvas) paneli. Bileşenler panel ilk açıldığında oluşturulur.
-local _, ns = ...
+local ADDON, ns = ...
 local L = ns.L
 
 local O = {}
@@ -178,6 +178,14 @@ local function build()
 
 	w.openMain = button(L.OPT_OPEN_MAIN, 220, function() ns.Main.Show() end)
 	w.openMain:SetPoint("TOPLEFT", w.linkText, "BOTTOMLEFT", 0, -10)
+
+	-- Yapımcı satırı: ad ve sürüm TOC dosyasından gelir.
+	local meta = C_AddOns and C_AddOns.GetAddOnMetadata
+	local version, author = meta and meta(ADDON, "Version"), meta and meta(ADDON, "Author")
+	if version and author then
+		w.credit = label(panel, string.format(L.OPT_CREDIT, version, author), "GameFontHighlightSmall")
+		w.credit:SetPoint("BOTTOMRIGHT", panel, "BOTTOMRIGHT", -16, 12)
+	end
 end
 
 panel:SetScript("OnShow", function()
