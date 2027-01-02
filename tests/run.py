@@ -255,7 +255,7 @@ def test_rate_limit_and_reopen(net):
     ali.slash("GUILDCIRCLECHAT", "iki")
     net.run(0.2)
     assert any("saniyede en fazla" in p for p in ali.prints())
-    assert ali.g.OPENED_CHAT == b"/gcc iki"
+    assert ali.g.OPENED_CHAT == b"/gc iki"
     net.run(1.5)
     ali.slash("GUILDCIRCLECHAT", "üç")
     net.run(1)
@@ -633,7 +633,7 @@ def test_linked_right_after_login(net):
     assert "Bağlanıyor" in ayse.g.GuildCircleMini.text.text.decode()
     ayse.slash("GUILDCIRCLECHAT", "erken")
     net.run(0.5)
-    assert ayse.g.OPENED_CHAT == b"/gcc erken" and not any("bağlı değilsin" in p for p in ayse.prints())
+    assert ayse.g.OPENED_CHAT == b"/gc erken" and not any("bağlı değilsin" in p for p in ayse.prints())
     net.run(3)
     assert any("Ali Kaya" in r[1] for r in _rows(ayse)), "kendi guildimiz bağlanmayı beklemez"
     net.run(20)
@@ -1541,8 +1541,11 @@ def test_typing_in_tab(net):
     focus()
     eb.SetText(eb, b"/")
     eb.scripts.OnChar(eb, b"/")
-    assert header.text == b"Say:"
+    assert header.text == "GuildCircle:".encode(), "tür seçilmeden başlık değişmemeli"
     eb.chatType = b"GUILD"
+    eb.SetText(eb, b"")
+    eb.UpdateHeader(eb)
+    assert header.text == b"Say:"
     assert send("guilde gitsin") == b"guilde gitsin"
 
     # isme tıklayıp açılan fısıltı yakalanmaz
@@ -1568,6 +1571,105 @@ def test_typing_in_tab(net):
     click(berk.lua("NS.Tab._SwitchButton()"))
     focus()
     assert send("pencere modu") == b"pencere modu"
+
+
+def test_gc_switches_chat_box(net):
+    """"/gc " yazınca sohbet kutusu "/g" gibi GuildCircle'a döner ve orada kalır."""
+    ali, berk, _ = setup_pair(net)
+    eb = berk.lua('MakeEditBox("ChatFrame1EditBox")')
+    berk.L.execute(b"ChatTypeInfo = { SAY = { sticky = 1 }, GUILD = { sticky = 1 }, YELL = { sticky = 0 } }")
+    header = berk.g.ChatFrame1EditBoxHeader
+    reg = berk.g.EventRegistry
+    fire = lambda e: reg.TriggerEvent(reg, b"ChatFrame.OnEditBox" + e, eb)
+
+    def type_(text):
+        eb.SetText(eb, b(text))
+        eb.scripts.OnChar(eb, b(text[-1:]))
+
+    def pick(chat_type):        # Blizzard'ın "/s " işlemesi
+        type_("/")
+        eb.chatType = chat_type
+        eb.SetText(eb, b"")
+        eb.UpdateHeader(eb)
+
+    def enter():
+        fire(b"PreSendText")
+        left = eb.text
+        if eb.chatType != b"YELL":
+            eb.sticky = eb.chatType
+        escape()
+        return left
+
+    def escape():
+        eb.chatType = eb.sticky
+        eb.SetText(eb, b"")
+        fire(b"FocusLost")
+
+    def opened():               # kutu açılınca yazan başlık
+        header.text = b"Say:"
+        fire(b"FocusGained")
+        return header.text
+    GC = b"GuildCircle:"
+
+    assert opened() == b"Say:"
+    type_("/gc")
+    assert eb.text == b"/gc" and header.text == b"Say:"
+    type_("/gc ")
+    assert eb.text == b"" and header.text == GC
+    escape()
+    assert opened() == b"Say:", "göndermeden vazgeçilince eskisi kalır"
+    type_("/gc ")
+    type_("kutudan selam")
+    assert enter() == b""
+    net.run(1.5)
+    assert any("kutudan selam" in l for l in ali.popout_lines())
+    # sonraki açılışta da GuildCircle; komutlar ve /y bunu bozmaz
+    assert opened() == GC
+    type_("/dance")
+    eb.SetText(eb, b"")
+    enter()
+    assert opened() == GC
+    pick(b"YELL")
+    type_("bagir")
+    assert enter() == b"bagir"
+    assert opened() == GC
+    # yalnız "/" ya da "/g" yazmak başlığı değiştirmez; silinince mesaj yine ortak sohbete gider
+    for part in ("/", "/g"):
+        type_(part)
+        eb.UpdateHeader(eb)
+        assert header.text == GC
+    type_("g")
+    net.run(0.1)
+    type_("vazgectim")
+    net.run(1)
+    assert header.text == GC and enter() == b""
+    net.run(1.5)
+    assert any("vazgectim" in l for l in ali.popout_lines())
+    assert opened() == GC
+    # /s ya da /g ile yazınca Blizzard'a döner (tür zaten SAY olsa bile)
+    pick(b"SAY")
+    assert header.text == b"Say:"
+    type_("normal")
+    assert enter() == b"normal"
+    assert opened() == b"Say:"
+    # yapıştırılan metin; yarım kalan mesaja dönünce GuildCircle'da kalır
+    type_("/GC yarim mesaj")
+    assert eb.text == b"yarim mesaj" and header.text == GC
+    fire(b"FocusLost")
+    assert opened() == GC
+    assert enter() == b""
+    net.run(1.5)
+    assert any("yarim mesaj" in l for l in ali.popout_lines())
+    # sohbetten ayrılınca kutu serbest
+    berk.g.NS.LeaveLink()
+    assert opened() == b"Say:"
+    type_("/gc ")
+    assert eb.text == b"/gc " and enter() == b"/gc "
+    # tek başına /gc pencereyi açar
+    ali.g.NS.Main.Hide()
+    ali.slash("GUILDCIRCLECHAT", "")
+    assert ali.g.GuildCircleMain.shown
+    assert ali.g.SLASH_GUILDCIRCLECHAT1 == b"/gc" and ali.g.SLASH_GUILDCIRCLE1 == b"/guildcircle"
 
 
 def test_language(net):

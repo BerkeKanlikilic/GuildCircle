@@ -316,12 +316,17 @@ end
 -- gider. Blizzard'ın addonlara açtığı "ChatFrame.OnEditBoxPreSendText" olayı kullanılır: metin ortak
 -- sohbete gönderilip kutu boşaltılır, böylece Blizzard boş metni hiçbir kanala göndermez.
 -- "/" ile başlayan her şey (/s, /g, /w, /cast...) Blizzard'a bırakılır. Kullanıcının kendi seçtiği
--- sekmede (ör. General) devreye girmez.
+-- sekmede (ör. General) kendiliğinden devreye girmez; orada "/gc " yazılınca kutu GuildCircle'a döner ve
+-- "/g" gibi, başka bir sohbet türüyle mesaj gönderilene kadar öyle açılır.
 ---------------------------------------------------------------------------
 
 local armed = setmetatable({}, { __mode = "k" })   -- edit box -> bu açılışta bize mi yazıyor
-local slashed = setmetatable({}, { __mode = "k" }) -- edit box -> bu açılışta "/" yazıldı mı
+local slashed = setmetatable({}, { __mode = "k" }) -- edit box -> metin "/" ile başlıyor: gönderme Blizzard'ın
 local hooked = setmetatable({}, { __mode = "k" })
+local switched = setmetatable({}, { __mode = "k" }) -- edit box -> bu açılışta "/gc " ile bize döndü
+local sticky = setmetatable({}, { __mode = "k" })   -- edit box -> sonraki açılışta da bize yazsın
+local picked = setmetatable({}, { __mode = "k" })   -- edit box -> bu açılışta başka bir tür seçildi ("/s ", isme tıklama)
+local focused = setmetatable({}, { __mode = "k" })
 
 -- Ekranda seçili olan sekme. Dock'taki pencerede SELECTED_CHAT_FRAME'e güvenilmez: onu yalnız sekmeye
 -- fareyle tıklamak günceller, FCF_SelectDockFrame (bizim "Sekmeye taşı" geçişimiz) güncellemez.
@@ -342,8 +347,9 @@ local function active(eb)
 	return armed[eb] and not slashed[eb]
 end
 
+-- "/" yazılınca başlık bizde kalır; ancak gerçekten başka bir tür seçilince Blizzard'ınki görünür.
 local function paintHeader(eb)
-	if not active(eb) then return end
+	if not armed[eb] or picked[eb] then return end
 	local header = eb.GetName and eb:GetName() and _G[eb:GetName() .. "Header"]
 	if not header then return end
 	local suffix = _G[eb:GetName() .. "HeaderSuffix"]
@@ -359,14 +365,36 @@ end
 local NOT_ARMED_TYPES = { WHISPER = true, BN_WHISPER = true, SMART_WHISPER = true, REPLY = true }
 local armedType = setmetatable({}, { __mode = "k" }) -- edit box -> açılıştaki sohbet türü
 
--- "/" ile başlayan metin: Blizzard'a bırak ve onun başlığını geri getir.
+-- "/gc " yazıldı: kutu GuildCircle'a döner, kalan metin durur.
+local function switchToUs(self, text)
+	if not ns.link then return false end
+	local rest = strmatch(text, "^/[gG][cC][cC]?%s+(.*)$")
+	if not rest or strsub(rest, 1, 1) == "/" then return false end
+	armed[self], switched[self] = true, true
+	slashed[self], picked[self] = nil, nil
+	armedType[self] = self.GetChatType and self:GetChatType() or nil
+	self:SetText(rest)
+	paintHeader(self)
+	return true
+end
+
+-- "/" silindi ve tür seçilmedi: yazılan yine ortak sohbete gider.
+local function backToUs(self)
+	if slashed[self] and not picked[self] and focused[self] and strsub(self:GetText() or "", 1, 1) ~= "/" then
+		slashed[self] = nil
+		paintHeader(self)
+	end
+end
+
+-- "/" ile başlayan metni Blizzard işler.
 local function checkSlash(self)
-	if armed[self] and not slashed[self] then
-		local text = self:GetText()
-		if text and strsub(text, 1, 1) == "/" then
-			slashed[self] = true
-			if self.UpdateHeader then self:UpdateHeader() end
-		end
+	if focused[self] and switchToUs(self, self:GetText() or "") then return end
+	if not armed[self] or picked[self] then return end
+	if strsub(self:GetText() or "", 1, 1) == "/" then
+		slashed[self] = true
+	elseif slashed[self] then
+		-- Blizzard "/s "yi işlerken de metin boşalır, başlık hemen ardından değişir: bir kare sonra bak.
+		C_Timer.After(0, function() backToUs(self) end)
 	end
 end
 
@@ -376,7 +404,9 @@ local function hookBox(eb)
 	if eb.UpdateHeader then
 		hooksecurefunc(eb, "UpdateHeader", function(self)
 			-- Sohbet türü başka yoldan değiştiyse (ör. isme tıklayıp fısıltı) Blizzard'a bırak.
-			if armed[self] and self.GetChatType and self:GetChatType() ~= armedType[self] then slashed[self] = true end
+			if armed[self] and self.GetChatType and self:GetChatType() ~= armedType[self] then slashed[self], picked[self] = true, true end
+			-- Blizzard "/s " gibi bir türü işleyince önce metni, sonra başlığı değiştirir.
+			if focused[self] and slashed[self] and strsub(self:GetText() or "", 1, 1) ~= "/" then picked[self] = true end
 			paintHeader(self)
 		end)
 	end
@@ -388,11 +418,15 @@ end
 local function onFocus(_, eb)
 	if not eb then return end
 	hookBox(eb)
+	focused[eb] = true
+	-- Yarım kalan mesaja dönüldü (kutu açıkken başka yere tıklanmıştı).
+	if switched[eb] and active(eb) and ns.link and (eb:GetText() or "") ~= "" then return paintHeader(eb) end
+	switched[eb], picked[eb] = nil, nil
 	-- Fısıltı (isme tıklama, R ile yanıt) ya da tek seferlik başka bir tür açıldıysa Blizzard'a bırak.
 	local ctype = eb.GetChatType and eb:GetChatType() or nil
-	local sticky = eb.GetStickyType and eb:GetStickyType() or ctype
-	local plain = ctype == sticky and not NOT_ARMED_TYPES[ctype or ""]
-	armed[eb] = (plain and ourTabSelected()) or nil
+	local usual = eb.GetStickyType and eb:GetStickyType() or ctype
+	local plain = ctype == usual and not NOT_ARMED_TYPES[ctype or ""]
+	armed[eb] = (plain and (ourTabSelected() or (sticky[eb] and ns.link ~= nil))) or nil
 	slashed[eb] = nil
 	armedType[eb] = ctype
 	if armed[eb] then
@@ -402,8 +436,17 @@ local function onFocus(_, eb)
 end
 
 local function onPreSend(_, eb)
-	if not eb or not active(eb) then return end
+	if not eb then return end
 	local text = eb:GetText()
+	if not active(eb) then
+		-- Başka bir türle yazıldı: kutu artık onunla açılır. Blizzard'ın hatırlamadığı türler (ör. /y) saymaz.
+		if sticky[eb] and (picked[eb] or (text and strfind(text, "%S"))) then
+			local info = ChatTypeInfo and ChatTypeInfo[eb:GetChatType()]
+			if not info or info.sticky == 1 then sticky[eb] = nil end
+		end
+		return
+	end
+	if switched[eb] then sticky[eb] = true end
 	if not text or not strfind(text, "%S") then return end
 	eb:SetText("")
 	local ok, why = ns.SendChat(text)
@@ -411,14 +454,17 @@ local function onPreSend(_, eb)
 		eb:AddHistoryLine(text)
 	elseif why == "rate" then
 		-- Metin kaybolmasın: kutuyu aynı metinle yeniden aç.
-		local f = Tab.GetFrame()
+		local f = eb.chatFrame or Tab.GetFrame()
 		C_Timer.After(0, function()
 			if ChatFrameUtil and ChatFrameUtil.OpenChat then ChatFrameUtil.OpenChat(text, f) end
 		end)
+	else
+		sticky[eb] = nil
 	end
 end
 
 if EventRegistry and EventRegistry.RegisterCallback then
 	EventRegistry:RegisterCallback("ChatFrame.OnEditBoxFocusGained", onFocus, Tab)
 	EventRegistry:RegisterCallback("ChatFrame.OnEditBoxPreSendText", onPreSend, Tab)
+	EventRegistry:RegisterCallback("ChatFrame.OnEditBoxFocusLost", function(_, eb) if eb then focused[eb] = nil end end, Tab)
 end

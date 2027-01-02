@@ -23,7 +23,7 @@ Only players with GuildCircle installed take part, and your normal guild chat is
 - **Window or tab:** a movable, resizable chat window or a "GuildCircle" tab in your chat frame. Switch with one button.
 - **See who is online:** one searchable member list for every guild in the circle (offline members too, if you like), with level, rank and zone. Open it from the GuildCircle icon on the side of the guild window.
 - **Guild colors and tags:** every guild gets a short tag such as [CS] and its own message color.
-- **Type from anywhere:** the window's input box, the GuildCircle chat tab, or `/gcc <message>`.
+- **Type from anywhere:** the window's input box, the GuildCircle chat tab, or `/gc <message>`.
 - **Safe by design:** only messages from members of the guilds in your key are shown, and your ignore list is respected.
 - **Light on performance:** event driven, with a send queue that stays within the game's addon message limits.
 - **English and Turkish.**
@@ -37,11 +37,11 @@ Only players with GuildCircle installed take part, and your normal guild chat is
 | Command | What it does |
 |---|---|
 | `/gc` | Open the GuildCircle window |
-| `/gcc <message>` | Send a message to the circle chat |
-| `/gc chat` | Open the chat |
-| `/gc members` | Open the member list of the linked guilds |
-| `/gc settings` | Open the settings |
-| `/gc status` | Show connection details |
+| `/gc <message>` | Send a message to the circle chat |
+| `/guildcircle chat` | Open the chat |
+| `/guildcircle members` | Open the member list of the linked guilds |
+| `/guildcircle settings` | Open the settings |
+| `/guildcircle status` | Show connection details |
 
 ## Install
 

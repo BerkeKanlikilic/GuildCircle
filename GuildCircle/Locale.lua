@@ -10,20 +10,19 @@ local EN = {
 	POPOUT_TITLE = "GuildCircle",
 
 	-- General
-	LOADED = "Loaded. Type /gc help for commands.",
+	LOADED = "Loaded. Type /guildcircle help for commands.",
 	NOT_LINKED = "You're not in a circle. Type /gc to open GuildCircle.",
 	NOT_IN_LINKED_GUILD = "Your guild (%s) isn't part of this circle; others won't see your messages.",
 	NOT_READY = "Not connected to the circle channel yet; your message is queued and will be sent once connected.",
 	RATE_LIMIT = "Slow down a little: you can send at most one message per second.",
 	QUEUE_LONG = "The send queue is long (%d messages). Messages will go out in order, with a short delay.",
 	EMPTY_MESSAGE = "Empty messages aren't sent.",
-	USAGE_BK = "Usage: /gcc <message>",
 
 	-- Channel
 	JOINING = "Connecting to the circle channel...",
 	JOINED = "Connected to the circle channel (%d).",
 	JOIN_FAILED = "Couldn't join the channel (%s). The key may be outdated or the channel password changed.",
-	JOIN_TIMEOUT = "Still not connected. You may have hit the channel limit (10 custom channels); check /gc status.",
+	JOIN_TIMEOUT = "Still not connected. You may have hit the channel limit (10 custom channels); check /guildcircle status.",
 	LEFT = "You left the circle.",
 
 	-- Key
@@ -42,7 +41,7 @@ local EN = {
 	STEP1 = "One player creates a new circle and gets a key.",
 	STEP2 = "They share the key with players in the other guilds.",
 	STEP3 = "Everyone who pastes the key joins the circle chat.",
-	INTRO_NOTE = "Your normal guild chat isn't touched. Write to the circle from its own window or with /gcc.",
+	INTRO_NOTE = "Your normal guild chat isn't touched. Write to the circle from its own window or with /gc.",
 	BTN_CREATE = "Create a new circle",
 	BTN_HAVE_KEY = "Join with a key",
 	CREATE_TITLE = "New circle",
@@ -127,7 +126,7 @@ local EN = {
 	NONE = "none",
 
 	-- Test
-	TEST_ON = "Test mode on: left the real channel, messages go through a local loop. Turn it off with /gc test off.",
+	TEST_ON = "Test mode on: left the real channel, messages go through a local loop. Turn it off with /guildcircle test off.",
 	TEST_OFF = "Test mode off.",
 	TEST_GUILD = "Test Guild",
 	FLOOD_DONE = "Processed %d fake messages: %.1f ms (%.3f ms per message).",
@@ -153,13 +152,13 @@ local EN = {
 	CONFIRM_LEAVE = "If you leave the circle, you won't see or send its messages anymore. You'll need the key to join again; you may want to copy it first.",
 
 	HELP = {
-		"/gcc <message>  write to the circle chat",
+		"/gc <message>  write to the circle chat (the chat box switches to it, like /g)",
 		"/gc  GuildCircle window (circle, key)",
-		"/gc chat  circle chat window",
-		"/gc members  members of the linked guilds",
-		"/gc status  status",
-		"/gc settings  settings panel",
-		"/gc test on||off, /gc fake [text], /gc fakeflood [count]  solo testing",
+		"/guildcircle chat  circle chat window",
+		"/guildcircle members  members of the linked guilds",
+		"/guildcircle status  status",
+		"/guildcircle settings  settings panel",
+		"/guildcircle test on||off, /guildcircle fake [text], /guildcircle fakeflood [count]  solo testing",
 	},
 }
 
@@ -167,20 +166,19 @@ local TR = {
 	POPOUT_TITLE = "GuildCircle",
 
 	-- Genel
-	LOADED = "Yüklendi. Komutlar için /gc yardım",
+	LOADED = "Yüklendi. Komutlar için /guildcircle yardım",
 	NOT_LINKED = "Bir ortak sohbete bağlı değilsin. Açmak için /gc yaz.",
 	NOT_IN_LINKED_GUILD = "Guildin (%s) bu ortak sohbetin guild listesinde yok; mesajların diğerlerine görünmez.",
 	NOT_READY = "Ortak sohbet kanalına henüz bağlanılmadı; mesajın kuyrukta, bağlanınca gönderilecek.",
 	RATE_LIMIT = "Biraz yavaş lütfen: saniyede en fazla bir mesaj gönderebilirsin.",
 	QUEUE_LONG = "Gönderim kuyruğu uzadı (%d mesaj). Mesajlar sırayla, biraz gecikmeli gidecek.",
 	EMPTY_MESSAGE = "Boş mesaj gönderilmez.",
-	USAGE_BK = "Kullanım: /gcc <mesaj> ya da /bk <mesaj>",
 
 	-- Kanal
 	JOINING = "Ortak sohbet kanalına bağlanılıyor...",
 	JOINED = "Ortak sohbet kanalına bağlanıldı (%d).",
 	JOIN_FAILED = "Kanala katılınamadı (%s). Anahtar eskimiş ya da kanal şifresi değişmiş olabilir.",
-	JOIN_TIMEOUT = "Kanala hâlâ bağlanılamadı. Kanal sınırı (en fazla 10 özel kanal) dolmuş olabilir; /gc status ile bak.",
+	JOIN_TIMEOUT = "Kanala hâlâ bağlanılamadı. Kanal sınırı (en fazla 10 özel kanal) dolmuş olabilir; /guildcircle status ile bak.",
 	LEFT = "Ortak sohbetten ayrıldın.",
 
 	-- Anahtar
@@ -199,7 +197,7 @@ local TR = {
 	STEP1 = "Bir kişi yeni bir ortak sohbet oluşturur ve bir anahtar alır.",
 	STEP2 = "Anahtarı diğer guildlerdeki oyuncularla paylaşır.",
 	STEP3 = "Anahtarı yapıştıran herkes ortak sohbete katılır.",
-	INTRO_NOTE = "Normal guild sohbetine dokunmaz. Ortak sohbete kendi penceresinden ya da /bk ile yazılır.",
+	INTRO_NOTE = "Normal guild sohbetine dokunmaz. Ortak sohbete kendi penceresinden ya da /gc ile yazılır.",
 	BTN_CREATE = "Yeni ortak sohbet oluştur",
 	BTN_HAVE_KEY = "Anahtarla katıl",
 	CREATE_TITLE = "Yeni ortak sohbet",
@@ -282,7 +280,7 @@ local TR = {
 	NONE = "yok",
 
 	-- Test
-	TEST_ON = "Test modu açık: gerçek kanaldan çıkıldı, mesajlar yerel döngüden geçer. Kapatmak için /gc test off.",
+	TEST_ON = "Test modu açık: gerçek kanaldan çıkıldı, mesajlar yerel döngüden geçer. Kapatmak için /guildcircle test off.",
 	TEST_OFF = "Test modu kapandı.",
 	FLOOD_DONE = "%d sahte mesaj işlendi: %.1f ms (mesaj başına %.3f ms).",
 
@@ -306,13 +304,13 @@ local TR = {
 	CONFIRM_LEAVE = "Ortak sohbetten ayrılırsan mesajları artık görmez ve yazamazsın. Tekrar katılmak için anahtar gerekir; ayrılmadan önce kopyalamak isteyebilirsin.",
 
 	HELP = {
-		"/bk <mesaj> ya da /gcc <mesaj>  ortak sohbete yaz",
+		"/gc <mesaj>  ortak sohbete yaz (sohbet kutusu /g gibi ona geçer)",
 		"/gc  GuildCircle penceresi (ortak sohbet, anahtar)",
-		"/gc sohbet  ortak sohbet penceresi",
-		"/gc üyeler  bağlı guildlerin üyeleri",
-		"/gc status  durum",
-		"/gc ayarlar  ayarlar paneli",
-		"/gc test on||off, /gc fake [metin], /gc fakeflood [adet]  tek başına test",
+		"/guildcircle sohbet  ortak sohbet penceresi",
+		"/guildcircle üyeler  bağlı guildlerin üyeleri",
+		"/guildcircle status  durum",
+		"/guildcircle ayarlar  ayarlar paneli",
+		"/guildcircle test on||off, /guildcircle fake [metin], /guildcircle fakeflood [adet]  tek başına test",
 	},
 }
 

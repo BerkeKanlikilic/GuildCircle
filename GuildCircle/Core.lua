@@ -749,15 +749,17 @@ local function openChat(text)
 	if open then open(text) end
 end
 
-SLASH_GUILDCIRCLECHAT1 = "/gcc"
-SLASH_GUILDCIRCLECHAT2 = "/bk"
+-- "/gc " yazılınca sohbet kutusu GuildCircle'a döner (DisplayTab.lua). Buraya tek başına "/gc" (pencere)
+-- ve makrolar gelir. "/gcc" eski ad.
+SLASH_GUILDCIRCLECHAT1 = "/gc"
+SLASH_GUILDCIRCLECHAT2 = "/gcc"
 SlashCmdList.GUILDCIRCLECHAT = function(msg)
 	msg = msg or ""
-	if strmatch(msg, "^%s*$") then Print(L.USAGE_BK); return end
+	if strmatch(msg, "^%s*$") then ns.Main.Toggle(); return end
 	local ok, why = ns.SendChat(msg)
 	if not ok and why == "rate" then
 		-- Metin kaybolmasın: sohbet kutusunu aynı komutla yeniden aç.
-		C_Timer.After(0, function() openChat("/gcc " .. msg) end)
+		C_Timer.After(0, function() openChat("/gc " .. msg) end)
 	end
 end
 
@@ -765,8 +767,7 @@ local function printHelp()
 	for _, line in ipairs(L.HELP) do Print(line) end
 end
 
-SLASH_GUILDCIRCLE1 = "/gc"
-SLASH_GUILDCIRCLE2 = "/guildcircle"
+SLASH_GUILDCIRCLE1 = "/guildcircle"
 SlashCmdList.GUILDCIRCLE = function(msg)
 	local cmd, rest = strmatch(msg or "", "^%s*(%S*)%s*(.-)%s*$")
 	-- Yalnız A-Z küçültülür: strlower Türkçe harflerin baytlarını bozabiliyor.
